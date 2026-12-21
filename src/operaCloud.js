@@ -19,10 +19,10 @@ import { OPERA_CUTOUTS } from "./portalsOpera.js";
 //   scan itself: smooth reliefs whose photos are smeared and blurred like a scan texture (so faces
 //   stay unrecognisable), with soft, ragged, slowly breathing edges. They condense out of nothing
 //   as they arrive and break up digitally as they fade (rows glitch sideways, the image
-//   coarsens into bigger and bigger pixels and blocks drop out). Every third figure is a ghost:
-//   its depth map glowing as light (brighter where it comes toward you, dark at the edges)
-//   instead of its photo. The others arrive as ghosts, their photos filling in as they come
-//   out, and on fading the photos pixelate and break up first, then drain into the glow as it goes.
+//   coarsens into bigger and bigger pixels and blocks drop out). With `ghosts` (?ghosts=1),
+//   every third figure is a ghost: its depth map glowing as light (brighter where it comes toward
+//   you, dark at the edges) instead of its photo; the others arrive as ghosts, their photos
+//   filling in as they come out, and on fading the photos break up first, then drain into the glow.
 // - "clean" (the page's default): the same as "relief" but the photos stay as they are: sharp, unsmeared, with crisp
 //   cut-out edges and a little less depth. Arriving and breaking up still work the same.
 // - "flat": the figures are flat images projected from the camera, in a layer under the
@@ -39,7 +39,7 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const easeOutBack = x => { const c = 1.5; const y = x - 1; return 1 + (c + 1) * y * y * y + c * y * y; };
 const wrapAngle = a => Math.atan2(Math.sin(a), Math.cos(a));
 
-export function createOperaCloud({ camera, controls, canvas, root, back, front, getModel, onShownChange, look = "relief" }) {
+export function createOperaCloud({ camera, controls, canvas, root, back, front, getModel, onShownChange, look = "relief", ghosts = false }) {
   let seed = 11;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const portrait = root.clientHeight > root.clientWidth;
@@ -58,14 +58,14 @@ export function createOperaCloud({ camera, controls, canvas, root, back, front, 
       f: 0.6 + rand() * 1.4, q: rand() * 6.28, // radial in/out
       g: 0.8 + rand() * 1.8, s: rand() * 6.28, zs: rand() < 0.5 ? -1 : 1, // zoom
       lag: 1.2 + rand() * 3.5, // relief look: how quickly a figure turns back toward the viewer
-      ghost: i % 3 === 1, // relief look: drawn as its glowing depth map
+      ghost: ghosts && i % 3 === 1, // relief look: drawn as its glowing depth map
       delay: rand() * 0.45, fadeDelay: rand() * 0.55, bob: rand() * 6.28,
       pos: new THREE.Vector3(), visible: false, worldH: 0, depth: 0, front: false, opacity: 0, sx: 0, sy: 0,
     };
   });
 
   const crossFloor = look === "flat" ? 0.3 : 0.1; // opacity left where a front figure crosses the model
-  const view = look === "flat" ? flatView({ items, back, front }) : reliefView({ items, camera, root, front, getModel, clean: look === "clean" });
+  const view = look === "flat" ? flatView({ items, back, front }) : reliefView({ items, camera, root, front, getModel, clean: look === "clean", ghosts });
 
   let shown = false, target = 0, openT = 0, fadeT = 0, rotAcc = 0, prevAz = controls.getAzimuthalAngle();
   let releaseAt = 0, shownSince = 0;
@@ -211,7 +211,7 @@ function flatView({ items, back, front }) {
   };
 }
 
-function reliefView({ items, camera, root, front, getModel, clean }) {
+function reliefView({ items, camera, root, front, getModel, clean, ghosts }) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setClearColor(0x000000, 0);
@@ -292,7 +292,7 @@ function reliefView({ items, camera, root, front, getModel, clean }) {
         g.rotation.set(-pitch, it.yaw + Math.sin(rotAcc * 0.9 + it.q) * 0.35, 0);
         // Figures arrive as ghosts and the photo fills in once they're mostly out; fading drains it back.
         const arrive = clamp((it.local - 0.3) / 0.7, 0, 1), fill = arrive * arrive * (3 - 2 * arrive);
-        it.ghostU.value = it.ghost ? 1 : Math.max(1 - fill, clamp((it.fade - 0.4) / 0.4, 0, 1));
+        it.ghostU.value = !ghosts ? 0 : it.ghost ? 1 : Math.max(1 - fill, clamp((it.fade - 0.4) / 0.4, 0, 1));
         // Figures condense out of nothing as they arrive and break up digitally as they fade.
         it.meltU.value = 0.75 * (1 - clamp(it.local * 1.5, 0, 1)) ** 2;
         it.digU.value = clamp(it.fade * 1.15, 0, 1);
