@@ -22,7 +22,7 @@ import { OPERA_CUTOUTS } from "./portalsOpera.js";
 //   coarsens into bigger and bigger pixels and blocks drop out). Every third figure is a ghost:
 //   its depth map glowing as light (brighter where it comes toward you, dark at the edges)
 //   instead of its photo. The others arrive as ghosts, their photos filling in as they come
-//   out, and on fading the photos drain back into the glow before the figures shrink away.
+//   out, and on fading the photos pixelate and break up first, then drain into the glow as it goes.
 // - "flat": the figures are flat images projected from the camera, in a layer under the
 //   model's canvas when behind it and over it when in front.
 
@@ -290,7 +290,7 @@ function reliefView({ items, camera, root, front, getModel, rand }) {
         g.rotation.set(-pitch, it.yaw + Math.sin(rotAcc * 0.9 + it.q) * 0.35, 0);
         // Figures arrive as ghosts and the photo fills in once they're mostly out; fading drains it back.
         const arrive = clamp((it.local - 0.3) / 0.7, 0, 1), fill = arrive * arrive * (3 - 2 * arrive);
-        it.ghostU.value = it.ghost ? 1 : Math.max(1 - fill, clamp(it.fade * 2.2, 0, 1));
+        it.ghostU.value = it.ghost ? 1 : Math.max(1 - fill, clamp((it.fade - 0.4) / 0.4, 0, 1));
         // Figures condense out of nothing as they arrive and break up digitally as they fade.
         it.meltU.value = 0.75 * (1 - clamp(it.local * 1.5, 0, 1)) ** 2;
         it.digU.value = clamp(it.fade * 1.15, 0, 1);
