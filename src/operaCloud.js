@@ -1,37 +1,36 @@
 import * as THREE from "three";
 import { OPERA_CUTOUTS } from "./portalsOpera.js";
 
-// A web of cut-out opera figures floating around the Portals model.
+// Cut-out opera figures floating around the Portals model.
 //
-// The figures live in 3D around the model but are drawn as DOM images projected from the
-// scene's camera, so they can spread across the whole page, not just the model's small
-// canvas. Figures behind the model go in a layer under the canvas, figures in front go in a
-// layer over it, so the model hides what is behind it.
+// Pressing the model (or starting to turn it) brings the figures out; letting go fades them
+// away, each dimming and shrinking where it is at its own pace, like a memory going. A quick
+// tap still gives a short bloom before the fade. Pressing again mid-fade brings them back.
 //
-// Rotating the model drives the cloud like a controller: the accumulated turn (scrubbing
-// back reverses it) reshuffles the figures around their orbits at different speeds and
-// directions and zooms some in while others zoom out; tilting up or down shifts the zoom too.
+// Turning the model drives the cloud like a controller: the accumulated turn (scrubbing back
+// reverses it) reshuffles the figures around their orbits at different speeds and directions
+// and zooms some in while others zoom out; tilting up or down shifts the zoom too.
 //
-// The web between figures has three looks, picked with `web`: "holo" (default, hair-thin lines
-// with a shimmering rainbow running along them), "thin" (faint white) or "none".
-//
-// Closing is a slow fade: each figure dims and shrinks where it is, at its own pace, like a
-// memory going, rather than flying back in. Opening again mid-fade brings them back.
+// Two looks, picked with `look`:
+// - "relief" (default): each figure is a low-poly 3D relief pushed out of its photo by a depth
+//   map, drawn in a full-page WebGL layer over the model's canvas. A depth-only copy of the
+//   model hides figures behind it. Figures turn toward the viewer lazily, so turning the model
+//   shows their depth; from behind they are dark hollow shells.
+// - "flat": the figures are flat images projected from the camera, in a layer under the
+//   model's canvas when behind it and over it when in front.
 
-const SVG_NS = "http://www.w3.org/2000/svg";
-const PX_H = 240; // CSS height every figure is laid out at; per-frame size is a transform scale
-const OPEN_S = 0.9; // seconds for the whole cloud to fly out
+const PX_H = 240; // flat look: CSS height every figure is laid out at; size is a transform scale
+const OPEN_S = 1.1; // seconds for the whole cloud to come out
 const FADE_S = 5.5; // seconds for the whole cloud to fade away
 const RETURN_S = 0.5; // seconds to bring a fading cloud back
-const TAP_MS = 350; // a press shorter than this, without moving, is a tap
-const HOLO = ["#00fff0", "#7a5cff", "#ff4fd8", "#ffe14f", "#00fff0"];
-let uid = 0;
+const MIN_SHOW_S = 0.8; // a quick tap still shows the figures this long before they fade
 const TAP_SLOP = 8;
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const easeOutBack = x => { const c = 1.5; const y = x - 1; return 1 + (c + 1) * y * y * y + c * y * y; };
+const wrapAngle = a => Math.atan2(Math.sin(a), Math.cos(a));
 
-export function createOperaCloud({ camera, controls, canvas, root, back, front, getModel, onShownChange, web = "holo" }) {
+export function createOperaCloud({ camera, controls, canvas, root, back, front, getModel, onShownChange, look = "relief" }) {
   let seed = 11;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const portrait = root.clientHeight > root.clientWidth;
@@ -40,66 +39,33 @@ export function createOperaCloud({ camera, controls, canvas, root, back, front, 
   const yStretch = portrait ? 1.7 : 1.05;
   const n = OPERA_CUTOUTS.length;
 
-  // Web lines sit with the back layer, so the model covers them.
-  const svg = document.createElementNS(SVG_NS, "svg");
-  Object.assign(svg.style, { position: "absolute", inset: "0", width: "100%", height: "100%", overflow: "visible", pointerEvents: "none", opacity: "0", mixBlendMode: web === "holo" ? "screen" : "normal" });
-  const defs = document.createElementNS(SVG_NS, "defs"); svg.appendChild(defs);
-  const idBase = `ukho-holo-${++uid}-`;
-  back.appendChild(svg);
-
   const items = OPERA_CUTOUTS.map((c, i) => {
-    const img = document.createElement("img");
-    img.src = c.src; img.alt = ""; img.draggable = false;
-    const pxW = Math.round((PX_H * c.w) / c.h);
-    Object.assign(img.style, { position: "absolute", left: "0", top: "0", width: pxW + "px", height: PX_H + "px", opacity: "0", visibility: "hidden", willChange: "transform,opacity", pointerEvents: "none", userSelect: "none", WebkitUserSelect: "none" });
-    back.appendChild(img);
-    // Even spread on a sphere (golden-angle spiral), then per-figure randomness.
-    const y = 1 - (2 * (i + 0.5)) / n;
+    const y = 1 - (2 * (i + 0.5)) / n; // even spread on a sphere (golden-angle spiral)
     return {
-      img, layer: back, pxW,
+      ...c,
       th0: i * 2.399963, ph0: Math.acos(y), r0: rMin + rand() * (rMax - rMin),
       size: ((c.w > c.h * 1.3 ? 0.38 : 0.5) + rand() * 0.3) * sizeK, // world height; wide pieces a bit smaller
       k: (rand() < 0.5 ? -1 : 1) * (0.45 + rand() * 1.5), // orbit speed and direction per unit of turn
       f: 0.6 + rand() * 1.4, q: rand() * 6.28, // radial in/out
       g: 0.8 + rand() * 1.8, s: rand() * 6.28, zs: rand() < 0.5 ? -1 : 1, // zoom
+      lag: 1.2 + rand() * 3.5, // relief look: how quickly a figure turns back toward the viewer
       delay: rand() * 0.45, fadeDelay: rand() * 0.55, bob: rand() * 6.28,
-      sx: 0, sy: 0, on: false,
+      pos: new THREE.Vector3(), visible: false, worldH: 0, depth: 0, front: false, opacity: 0, sx: 0, sy: 0,
     };
   });
 
-  // Each figure links to its two nearest neighbours; every third also to the model.
-  const unit = items.map(it => new THREE.Vector3().setFromSphericalCoords(1, it.ph0, it.th0));
-  const pairs = new Set();
-  items.forEach((_, i) => {
-    unit.map((u, j) => [j, u.distanceTo(unit[i])]).filter(([j]) => j !== i).sort((a, b) => a[1] - b[1]).slice(0, 2)
-      .forEach(([j]) => pairs.add(i < j ? `${i}-${j}` : `${j}-${i}`));
-    if (i % 3 === 0) pairs.add(`${i}-c`);
-  });
-  const links = web === "none" ? [] : [...pairs].map((p, k) => {
-    const [a, b] = p.split("-");
-    const el = document.createElementNS(SVG_NS, "line");
-    let grad = null;
-    if (web === "holo") {
-      // A repeating rainbow in page coordinates, slid along the line each frame.
-      grad = document.createElementNS(SVG_NS, "linearGradient");
-      grad.id = idBase + k; grad.setAttribute("gradientUnits", "userSpaceOnUse"); grad.setAttribute("spreadMethod", "repeat");
-      HOLO.forEach((c, i) => { const st = document.createElementNS(SVG_NS, "stop"); st.setAttribute("offset", String(i / (HOLO.length - 1))); st.setAttribute("stop-color", c); grad.appendChild(st); });
-      defs.appendChild(grad);
-      el.setAttribute("stroke", `url(#${grad.id})`); el.setAttribute("stroke-width", "0.6"); el.setAttribute("stroke-linecap", "round");
-    } else {
-      el.setAttribute("stroke", "rgba(255,255,255,0.12)"); el.setAttribute("stroke-width", "0.4");
-    }
-    svg.appendChild(el);
-    return { a: +a, b: b === "c" ? -1 : +b, el, grad, k };
-  });
+  const crossFloor = look === "flat" ? 0.3 : 0.1; // opacity left where a front figure crosses the model
+  const view = look === "flat" ? flatView({ items, back, front }) : reliefView({ items, camera, root, front, getModel, rand });
 
   let shown = false, target = 0, openT = 0, fadeT = 0, rotAcc = 0, prevAz = controls.getAzimuthalAngle();
-  const pos = new THREE.Vector3(), cam = new THREE.Vector3(), ndc = new THREE.Vector3();
+  let releaseAt = 0, shownSince = 0;
+  const cam = new THREE.Vector3(), ndc = new THREE.Vector3();
 
   function update(t, dt) {
     let da = controls.getAzimuthalAngle() - prevAz; prevAz += da;
     if (da > Math.PI) da -= 2 * Math.PI; if (da < -Math.PI) da += 2 * Math.PI;
     rotAcc += da;
+    if (releaseAt && performance.now() >= releaseAt) { releaseAt = 0; target = 0; }
     if (target === 1) {
       if (fadeT > 0) fadeT = Math.max(0, fadeT - dt / RETURN_S);
       else openT = Math.min(1, openT + dt / OPEN_S);
@@ -108,10 +74,11 @@ export function createOperaCloud({ camera, controls, canvas, root, back, front, 
       if (fadeT >= 1) { openT = 0; fadeT = 0; }
     }
     if (openT === 0 && target === 0) {
-      if (shown) { shown = false; onShownChange?.(false); svg.style.opacity = "0"; items.forEach(it => { it.img.style.visibility = "hidden"; it.on = false; }); }
+      if (shown) { shown = false; onShownChange?.(false); view.hide(); }
       return;
     }
     if (!shown) { shown = true; onShownChange?.(true); }
+
     const cr = canvas.getBoundingClientRect(), rr = root.getBoundingClientRect();
     const ox = cr.left - rr.left, oy = cr.top - rr.top;
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
@@ -124,52 +91,36 @@ export function createOperaCloud({ camera, controls, canvas, root, back, front, 
 
     for (const it of items) {
       const local = clamp((openT - it.delay) / (1 - 0.45), 0, 1);
-      if (local <= 0) { if (it.on) { it.img.style.visibility = "hidden"; it.on = false; } continue; }
+      it.visible = false;
+      if (local <= 0) continue;
       const e = easeOutBack(local);
       const f = clamp((fadeT - it.fadeDelay) / (1 - 0.55), 0, 1), fe = f * f * (3 - 2 * f); // fade-away progress
       const th = it.th0 + rotAcc * it.k + t * 0.025 * it.k;
       const ph = it.ph0 + Math.sin(rotAcc * 0.8 + it.q) * 0.22;
       const r = it.r0 * (1 + 0.15 * Math.sin(rotAcc * it.f + it.q)) * e;
-      pos.setFromSphericalCoords(r, ph, th);
-      pos.y = pos.y * yStretch + Math.sin(t * 0.7 + it.bob) * 0.03 + fe * 0.12;
-      cam.copy(pos).applyMatrix4(camera.matrixWorldInverse);
-      const depth = -cam.z;
-      if (depth < 0.2) { if (it.on) { it.img.style.visibility = "hidden"; it.on = false; } continue; }
-      ndc.copy(pos).project(camera);
+      it.pos.setFromSphericalCoords(r, ph, th);
+      it.pos.y = it.pos.y * yStretch + Math.sin(t * 0.7 + it.bob) * 0.03 + fe * 0.12;
+      cam.copy(it.pos).applyMatrix4(camera.matrixWorldInverse);
+      it.depth = -cam.z;
+      if (it.depth < 0.2) continue;
+      ndc.copy(it.pos).project(camera);
       it.sx = ox + ((ndc.x + 1) / 2) * cr.width; it.sy = oy + ((1 - ndc.y) / 2) * cr.height;
       const zoom = clamp(1 + 0.5 * Math.sin(rotAcc * it.g + it.s) + tilt * it.zs * 0.9, 0.4, 1.8);
       // Capped so a figure swinging close to the camera never swamps the page.
-      const px = Math.min((it.size * zoom * Math.min(1, e) * cr.height) / (2 * depth * tanHalf), maxPx) * (1 - 0.55 * fe);
-      const layer = depth > centerDepth + 0.05 ? back : front;
-      if (layer !== it.layer) { layer.appendChild(it.img); it.layer = layer; }
-      const s = it.img.style;
-      if (!it.on) { s.visibility = "visible"; it.on = true; }
-      s.transform = `translate3d(${(it.sx - it.pxW / 2).toFixed(1)}px,${(it.sy - PX_H / 2).toFixed(1)}px,0) scale(${(px / PX_H).toFixed(4)})`;
+      const cap = (maxPx * 2 * it.depth * tanHalf) / cr.height;
+      it.worldH = Math.min(it.size * zoom * Math.min(1, e), cap) * (1 - 0.55 * fe);
+      it.front = it.depth <= centerDepth + 0.05;
       // Figures in front fade where they cross the model, so it stays the centrepiece.
-      const over = layer === front ? clamp((Math.hypot(it.sx - cx, it.sy - cy) / modelPx - 0.55) / 0.6, 0, 1) : 1;
-      s.opacity = (local * (1 - fe) * clamp(0.95 - (depth - centerDepth) * 0.28, 0.35, 1) * (0.3 + 0.7 * over)).toFixed(3);
-      s.zIndex = String(Math.round(10000 - depth * 1000));
+      const over = it.front ? clamp((Math.hypot(it.sx - cx, it.sy - cy) / modelPx - 0.55) / 0.6, 0, 1) : 1;
+      it.opacity = local * (1 - fe) * clamp(0.95 - (it.depth - centerDepth) * 0.28, 0.35, 1) * (crossFloor + (1 - crossFloor) * over);
+      it.visible = true;
     }
-    svg.style.opacity = String(clamp(openT * 1.4 - 0.2, 0, 1) * (1 - clamp(fadeT * 2, 0, 1)));
-    for (const l of links) {
-      const a = items[l.a], b = l.b < 0 ? null : items[l.b];
-      const bx = b ? b.sx : cx, by = b ? b.sy : cy;
-      l.el.setAttribute("x1", a.sx.toFixed(1)); l.el.setAttribute("y1", a.sy.toFixed(1));
-      l.el.setAttribute("x2", bx.toFixed(1)); l.el.setAttribute("y2", by.toFixed(1));
-      l.el.style.visibility = a.on && (!b || b.on) ? "visible" : "hidden";
-      if (l.grad) {
-        const ph = (t * 0.35 + l.k * 0.13) % 1, dx = bx - a.sx, dy = by - a.sy;
-        const gx = a.sx + dx * ph, gy = a.sy + dy * ph;
-        l.grad.setAttribute("x1", gx.toFixed(1)); l.grad.setAttribute("y1", gy.toFixed(1));
-        l.grad.setAttribute("x2", (gx + dx * 0.6 + 0.01).toFixed(1)); l.grad.setAttribute("y2", (gy + dy * 0.6).toFixed(1));
-        l.el.style.opacity = (0.55 + 0.35 * Math.sin(t * 2.1 + l.k * 1.7)).toFixed(2); // shimmer
-      }
-    }
+    view.draw({ t, dt, rotAcc, cr, rr, ox, oy, tanHalf });
   }
 
-  // Pressing the model brings the figures out at once, and so does starting to turn it. If that
-  // press was a quick tap they stay out; if it was held or turned the model, letting go fades
-  // them away. While they are out on their own, a tap (on the model or beside it) fades them.
+  // Input. Any press on the model, or any turn of it, brings the figures out; when the last
+  // finger lifts they fade (after at least MIN_SHOW_S). Releases are caught on the window so a
+  // finger lifted off the canvas, a second finger or a cancelled touch can't leave them stuck.
   const ray = new THREE.Raycaster(), p2 = new THREE.Vector2(), sphere = new THREE.Sphere(new THREE.Vector3(), 0.7);
   const onModel = (x, y) => {
     const r = canvas.getBoundingClientRect();
@@ -178,39 +129,170 @@ export function createOperaCloud({ camera, controls, canvas, root, back, front, 
     const m = getModel();
     return !!m && (ray.ray.intersectsSphere(sphere) || ray.intersectObject(m, true).length > 0);
   };
-  let down = null;
+  const pointers = new Set();
+  let gesture = null;
+  const open = () => {
+    if (!gesture.opened) { gesture.opened = true; shownSince = performance.now(); }
+    releaseAt = 0; target = 1;
+  };
   const onDown = e => {
+    pointers.add(e.pointerId);
     if (!getModel()) return;
-    down = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false, opened: false };
-    if (target === 0 && onModel(e.clientX, e.clientY)) { target = 1; down.opened = true; }
+    if (!gesture) gesture = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, opened: false };
+    if (onModel(e.clientX, e.clientY)) open();
   };
   const onMove = e => {
-    if (!down || down.moved || Math.hypot(e.clientX - down.x, e.clientY - down.y) <= TAP_SLOP) return;
-    down.moved = true;
-    if (target === 0) { target = 1; down.opened = true; }
+    if (!gesture || gesture.moved || e.pointerId !== gesture.id) return;
+    if (Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) <= TAP_SLOP) return;
+    gesture.moved = true; open();
   };
-  const onUp = () => {
-    const d = down; down = null;
-    if (!d) return;
-    const tap = !d.moved && performance.now() - d.t < TAP_MS;
-    if (d.opened) { if (!tap) target = 0; return; }
-    if (tap) target = 0;
+  const release = () => {
+    const opened = gesture?.opened; gesture = null;
+    if (!opened) return;
+    releaseAt = performance.now() + Math.max(0, MIN_SHOW_S * 1000 - (performance.now() - shownSince));
   };
-  const onCancel = () => { if (down?.opened) target = 0; down = null; };
+  const onEnd = e => { if (!pointers.delete(e.pointerId)) return; if (pointers.size === 0) release(); };
+  const onBlur = () => { pointers.clear(); release(); };
   canvas.addEventListener("pointerdown", onDown);
   canvas.addEventListener("pointermove", onMove);
-  canvas.addEventListener("pointerup", onUp);
-  canvas.addEventListener("pointercancel", onCancel);
+  window.addEventListener("pointerup", onEnd, true);
+  window.addEventListener("pointercancel", onEnd, true);
+  window.addEventListener("blur", onBlur);
 
   return {
     update,
     dispose() {
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointermove", onMove);
-      canvas.removeEventListener("pointerup", onUp);
-      canvas.removeEventListener("pointercancel", onCancel);
-      items.forEach(it => it.img.remove());
-      svg.remove();
+      window.removeEventListener("pointerup", onEnd, true);
+      window.removeEventListener("pointercancel", onEnd, true);
+      window.removeEventListener("blur", onBlur);
+      view.dispose();
+    },
+  };
+}
+
+function flatView({ items, back, front }) {
+  for (const it of items) {
+    const img = document.createElement("img");
+    img.src = it.src; img.alt = ""; img.draggable = false;
+    it.pxW = Math.round((PX_H * it.w) / it.h);
+    Object.assign(img.style, { position: "absolute", left: "0", top: "0", width: it.pxW + "px", height: PX_H + "px", opacity: "0", visibility: "hidden", willChange: "transform,opacity", pointerEvents: "none", userSelect: "none", WebkitUserSelect: "none" });
+    back.appendChild(img);
+    it.img = img; it.layer = back; it.on = false;
+  }
+  const off = it => { if (it.on) { it.img.style.visibility = "hidden"; it.on = false; } };
+  return {
+    draw({ cr, tanHalf }) {
+      for (const it of items) {
+        if (!it.visible) { off(it); continue; }
+        const layer = it.front ? front : back;
+        if (layer !== it.layer) { layer.appendChild(it.img); it.layer = layer; }
+        const s = it.img.style, px = (it.worldH * cr.height) / (2 * it.depth * tanHalf);
+        if (!it.on) { s.visibility = "visible"; it.on = true; }
+        s.transform = `translate3d(${(it.sx - it.pxW / 2).toFixed(1)}px,${(it.sy - PX_H / 2).toFixed(1)}px,0) scale(${(px / PX_H).toFixed(4)})`;
+        s.opacity = it.opacity.toFixed(3);
+        s.zIndex = String(Math.round(10000 - it.depth * 1000));
+      }
+    },
+    hide() { items.forEach(off); },
+    dispose() { items.forEach(it => it.img.remove()); },
+  };
+}
+
+function reliefView({ items, camera, root, front, getModel, rand }) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setClearColor(0x000000, 0);
+  const el = renderer.domElement;
+  Object.assign(el.style, { position: "absolute", inset: "0", width: "100%", height: "100%", pointerEvents: "none" });
+  front.appendChild(el);
+
+  const scene = new THREE.Scene();
+  scene.add(new THREE.AmbientLight(0xffffff, 1.3));
+  const d1 = new THREE.DirectionalLight(0xffffff, 1.6); d1.position.set(2, 4, 3); scene.add(d1);
+  const d2 = new THREE.DirectionalLight(0xffffff, 0.8); d2.position.set(-2, -1, -2); scene.add(d2);
+  const cam = new THREE.PerspectiveCamera();
+
+  const loader = new THREE.TextureLoader();
+  const disposables = [];
+  for (const it of items) {
+    const aspect = it.w / it.h;
+    const segY = 22, segX = Math.max(4, Math.round(segY * aspect));
+    const geo = new THREE.PlaneGeometry(aspect, 1, segX, segY);
+    // Nudge inner vertices a little so the facets are irregular, like a rough scan.
+    const p = geo.attributes.position, cw = aspect / segX, ch = 1 / segY;
+    for (let i = 0; i < p.count; i++) {
+      const ix = i % (segX + 1), iy = Math.floor(i / (segX + 1));
+      if (ix === 0 || iy === 0 || ix === segX || iy === segY) continue;
+      p.setX(i, p.getX(i) + (rand() - 0.5) * cw * 0.5);
+      p.setY(i, p.getY(i) + (rand() - 0.5) * ch * 0.5);
+      p.setZ(i, (rand() - 0.5) * 0.015);
+    }
+    let pending = 2;
+    const ready = () => { if (--pending === 0) it.ready = true; };
+    const map = loader.load(it.src, ready); map.colorSpace = THREE.SRGBColorSpace;
+    const dmap = loader.load(it.src.replace("/opera/", "/opera/depth/").replace(".webp", ".png"), ready);
+    const common = { map, displacementMap: dmap, displacementScale: 0.3, alphaTest: 0.5, transparent: true, flatShading: true, metalness: 0 };
+    const faceMat = new THREE.MeshStandardMaterial({ ...common, roughness: 0.85, side: THREE.FrontSide });
+    const shellMat = new THREE.MeshStandardMaterial({ ...common, color: 0x3a3a3a, roughness: 1, side: THREE.BackSide });
+    const g = new THREE.Group();
+    g.add(new THREE.Mesh(geo, faceMat), new THREE.Mesh(geo, shellMat));
+    g.rotation.order = "YXZ"; g.visible = false;
+    scene.add(g);
+    it.mesh = g; it.mats = [faceMat, shellMat]; it.yaw = null;
+    disposables.push(geo, map, dmap, faceMat, shellMat);
+  }
+
+  // Depth-only copy of the model: figures behind it are hidden, so the model canvas shows through.
+  let occluder = null;
+  const occMat = new THREE.MeshBasicMaterial({ colorWrite: false });
+  disposables.push(occMat);
+  const ensureOccluder = () => {
+    if (occluder) return;
+    const m = getModel(); if (!m) return;
+    occluder = m.clone(true);
+    occluder.traverse(o => { if (o.isMesh) { o.material = occMat; o.renderOrder = -1; } });
+    scene.add(occluder);
+  };
+
+  let w = 0, h = 0, drawn = false;
+  const look = new THREE.Vector3();
+  return {
+    draw({ dt, rotAcc, cr, rr, ox, oy }) {
+      ensureOccluder();
+      if (rr.width !== w || rr.height !== h) { w = rr.width; h = rr.height; renderer.setSize(w, h, false); }
+      // Same camera as the model's, with its frustum widened from the model's canvas to the page.
+      cam.position.copy(camera.position); cam.quaternion.copy(camera.quaternion);
+      const top = (camera.near * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / camera.zoom;
+      const unit = (2 * top) / cr.height, left = -top * (cr.width / cr.height) - ox * unit, upper = top + oy * unit;
+      cam.projectionMatrix.makePerspective(left, left + w * unit, upper, upper - h * unit, camera.near, camera.far);
+      cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+      for (const it of items) {
+        const g = it.mesh;
+        g.visible = it.visible && !!it.ready;
+        if (!g.visible) continue;
+        g.position.copy(it.pos);
+        g.scale.setScalar(it.worldH);
+        // Turn toward the viewer, lagging behind, plus a wobble driven by the turn.
+        look.subVectors(camera.position, it.pos);
+        const want = Math.atan2(look.x, look.z);
+        if (it.yaw === null) it.yaw = want;
+        it.yaw += wrapAngle(want - it.yaw) * (1 - Math.exp(-dt * it.lag));
+        const pitch = Math.atan2(look.y, Math.hypot(look.x, look.z)) * 0.7;
+        g.rotation.set(-pitch, it.yaw + Math.sin(rotAcc * 0.9 + it.q) * 0.35, 0);
+        it.mats[0].opacity = it.mats[1].opacity = it.opacity;
+      }
+      renderer.render(scene, cam); drawn = true;
+    },
+    hide() {
+      if (!drawn) return;
+      items.forEach(it => { it.mesh.visible = false; it.yaw = null; });
+      renderer.clear(); drawn = false;
+    },
+    dispose() {
+      disposables.forEach(d => d.dispose());
+      renderer.dispose(); el.remove();
     },
   };
 }
