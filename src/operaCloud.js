@@ -15,7 +15,9 @@ import { OPERA_CUTOUTS } from "./portalsOpera.js";
 // - "relief" (default): each figure is a low-poly 3D relief pushed out of its photo by a depth
 //   map, drawn in a full-page WebGL layer over the model's canvas. A depth-only copy of the
 //   model hides figures behind it. Figures turn toward the viewer lazily, so turning the model
-//   shows their depth; from behind they are dark hollow shells. Each triangle takes one averaged
+//   shows their depth; from behind they are dark hollow shells. Each figure is cut into irregular
+//   shards (big slabs beside clumps of slivers), each tilted and lifted a little off its neighbours,
+//   rippling as the model turns and drifting apart as the figure fades. Each shard takes one averaged
 //   colour from the photo, so the figures read as low-poly shapes and faces stay abstract. Every third figure is a ghost:
 //   its depth map glowing as light (brighter where it comes toward you, dark at the edges)
 //   instead of its photo. The others arrive as ghosts, their photos filling in as they come
@@ -224,26 +226,7 @@ function reliefView({ items, camera, root, front, getModel, rand }) {
   const disposables = [];
   for (const it of items) {
     const aspect = it.w / it.h;
-    const segY = 16, segX = Math.max(3, Math.round(segY * aspect));
-    let geo = new THREE.PlaneGeometry(aspect, 1, segX, segY);
-    // Nudge inner vertices a little so the facets are irregular, like a rough scan.
-    const p = geo.attributes.position, cw = aspect / segX, ch = 1 / segY;
-    for (let i = 0; i < p.count; i++) {
-      const ix = i % (segX + 1), iy = Math.floor(i / (segX + 1));
-      if (ix === 0 || iy === 0 || ix === segX || iy === segY) continue;
-      p.setX(i, p.getX(i) + (rand() - 0.5) * cw * 0.5);
-      p.setY(i, p.getY(i) + (rand() - 0.5) * ch * 0.5);
-      p.setZ(i, (rand() - 0.5) * 0.015);
-    }
-    // Every triangle gets its own copy of its corners plus the UV of its centre, so the shader
-    // can colour the whole triangle from one spot of the photo.
-    geo = geo.toNonIndexed();
-    const uv = geo.attributes.uv, flat = new Float32Array(uv.count * 2);
-    for (let t = 0; t < uv.count; t += 3) {
-      const u = (uv.getX(t) + uv.getX(t + 1) + uv.getX(t + 2)) / 3, v = (uv.getY(t) + uv.getY(t + 1) + uv.getY(t + 2)) / 3;
-      for (let k = 0; k < 3; k++) { flat[(t + k) * 2] = u; flat[(t + k) * 2 + 1] = v; }
-    }
-    geo.setAttribute("uvFlat", new THREE.BufferAttribute(flat, 2));
+    const geo = shardGeometry(aspect, rand);
     let pending = 2;
     const ready = () => { if (--pending === 0) it.ready = true; };
     const map = loader.load(it.src, ready); map.colorSpace = THREE.SRGBColorSpace;
@@ -255,18 +238,22 @@ function reliefView({ items, camera, root, front, getModel, rand }) {
     it.ghostU = { value: it.ghost ? 1 : 0 };
     // Colour (photo or glow) is read once per triangle at its centre, blurred by a mip-level bias so
     // it's that patch's average; the outline still follows the photo's cut-out edge pixel by pixel.
+    it.shardU = { value: 0 }; it.rippleU = { value: 0 };
     faceMat.onBeforeCompile = sh => {
+      shardVertex(sh, it);
       sh.uniforms.uGhost = it.ghostU;
-      sh.vertexShader = sh.vertexShader.replace("void main() {", "attribute vec2 uvFlat;\nvarying vec2 vFlatUv;\nvoid main() {\n\tvFlatUv = uvFlat;");
-      sh.fragmentShader = sh.fragmentShader.replace("void main() {", "uniform float uGhost;\nvarying vec2 vFlatUv;\nvoid main() {")
+      sh.fragmentShader = sh.fragmentShader.replace("void main() {", "uniform float uGhost;\nvarying vec2 vFlatUv;\nvarying float vTone;\nvoid main() {")
         .replace("#include <map_fragment>", [
           "vec4 patchColor = texture2D( map, vFlatUv, 2.5 );",
+          // Each shard is a little lighter or darker than its neighbour, and colours step in bands.
+          "patchColor.rgb = floor( patchColor.rgb * vTone * 7.0 + 0.5 ) / 7.0;",
           "diffuseColor.rgb *= patchColor.rgb * ( 1.0 - uGhost );",
           "diffuseColor.a *= texture2D( map, vMapUv ).a;",
         ].join("\n\t"))
-        .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance *= texture2D( emissiveMap, vFlatUv ).rgb * uGhost;");
+        .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance *= texture2D( emissiveMap, vFlatUv ).rgb * vTone * uGhost;");
     };
     const shellMat = new THREE.MeshStandardMaterial({ ...common, color: 0x3a3a3a, roughness: 1, side: THREE.BackSide });
+    shellMat.onBeforeCompile = sh => shardVertex(sh, it);
     const g = new THREE.Group();
     g.add(new THREE.Mesh(geo, faceMat), new THREE.Mesh(geo, shellMat));
     g.rotation.order = "YXZ"; g.visible = false;
@@ -315,6 +302,11 @@ function reliefView({ items, camera, root, front, getModel, rand }) {
         // Figures arrive as ghosts and the photo fills in once they're mostly out; fading drains it back.
         const arrive = clamp((it.local - 0.3) / 0.7, 0, 1), fill = arrive * arrive * (3 - 2 * arrive);
         it.ghostU.value = it.ghost ? 1 : Math.max(1 - fill, clamp(it.fade * 2.2, 0, 1));
+        // Shards come in loose and settle as the figure arrives, drift apart as it fades, and
+        // ripple as the model turns.
+        const fe = it.fade * it.fade * (3 - 2 * it.fade);
+        it.shardU.value = 0.35 * (1 - clamp(it.local * 1.4, 0, 1)) ** 2 + 0.5 * fe;
+        it.rippleU.value = rotAcc * 1.6 + it.q;
         it.mats[0].opacity = it.opacity;
         it.mats[1].opacity = it.opacity * (1 - 0.6 * it.ghostU.value); // ghosts barely show a back
       }
@@ -330,4 +322,112 @@ function reliefView({ items, camera, root, front, getModel, rand }) {
       renderer.dispose(); el.remove();
     },
   };
+}
+
+// A plane cut into irregular shards: points scattered partly at random and partly in tight,
+// stretched clumps, then Delaunay-triangulated, so big flat slabs sit next to clusters of
+// slivers. Every triangle keeps its own corners, with per-shard attributes for the shader.
+function shardGeometry(aspect, rand) {
+  const pts = [[-aspect / 2, -0.5], [aspect / 2, -0.5], [aspect / 2, 0.5], [-aspect / 2, 0.5]];
+  for (const [len, horiz] of [[aspect, true], [1, false], [aspect, true], [1, false]]) {
+    const n = 2 + Math.floor(rand() * 5 * len);
+    for (let i = 0; i < n; i++) {
+      const a = (rand() - 0.5) * len * 0.96, side = pts.length % 2 ? 0.5 : -0.5;
+      pts.push(horiz ? [a, side] : [side * aspect, a]);
+    }
+  }
+  const nUniform = Math.round(40 * aspect + 25);
+  for (let i = 0; i < nUniform; i++) pts.push([(rand() - 0.5) * aspect, rand() - 0.5]);
+  const clumps = 3 + Math.floor(rand() * 4);
+  for (let c = 0; c < clumps; c++) {
+    const cx = (rand() - 0.5) * aspect * 0.8, cy = (rand() - 0.5) * 0.8;
+    const ang = rand() * Math.PI, sa = 0.03 + rand() * 0.18, sb = 0.008 + rand() * 0.03;
+    const n = 12 + Math.floor(rand() * 26);
+    for (let i = 0; i < n; i++) {
+      const g1 = gauss(rand) * sa, g2 = gauss(rand) * sb;
+      const x = cx + g1 * Math.cos(ang) - g2 * Math.sin(ang), y = cy + g1 * Math.sin(ang) + g2 * Math.cos(ang);
+      if (Math.abs(x) < aspect / 2 - 0.005 && Math.abs(y) < 0.495) pts.push([x, y]);
+    }
+  }
+  const tris = delaunay(pts);
+  const N = tris.length * 3;
+  const pos = new Float32Array(N * 3), uv = new Float32Array(N * 2), flat = new Float32Array(N * 2);
+  const center = new Float32Array(N * 3), shard = new Float32Array(N * 4), jit = new Float32Array(N);
+  tris.forEach(([a, b, c], t) => {
+    // Counter-clockwise, so the front faces the viewer.
+    if ((pts[b][0] - pts[a][0]) * (pts[c][1] - pts[a][1]) - (pts[b][1] - pts[a][1]) * (pts[c][0] - pts[a][0]) < 0) [b, c] = [c, b];
+    const mx = (pts[a][0] + pts[b][0] + pts[c][0]) / 3, my = (pts[a][1] + pts[b][1] + pts[c][1]) / 3;
+    const sh = [rand() * 2 - 1, rand(), rand() * Math.PI * 2, rand()];
+    [a, b, c].forEach((v, k) => {
+      const i = t * 3 + k, [x, y] = pts[v];
+      pos.set([x, y, 0], i * 3);
+      uv.set([x / aspect + 0.5, y + 0.5], i * 2);
+      flat.set([mx / aspect + 0.5, my + 0.5], i * 2);
+      center.set([mx, my, 0], i * 3);
+      shard.set(sh, i * 4);
+      jit[i] = rand() * 2 - 1;
+    });
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(N * 3).map((_, i) => (i % 3 === 2 ? 1 : 0)), 3));
+  geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+  geo.setAttribute("uvFlat", new THREE.BufferAttribute(flat, 2));
+  geo.setAttribute("aCenter", new THREE.BufferAttribute(center, 3));
+  geo.setAttribute("aShard", new THREE.BufferAttribute(shard, 4));
+  geo.setAttribute("aJit", new THREE.BufferAttribute(jit, 1));
+  return geo;
+}
+
+// Vertex side of the shard look, shared by the face and the back shell so they stay together:
+// each shard is pulled in toward its centre (thin gaps), its corners pushed out of line so it
+// tilts, the whole shard lifted or sunk a little, and further apart while uShard is up.
+function shardVertex(sh, it) {
+  sh.uniforms.uShard = it.shardU; sh.uniforms.uRipple = it.rippleU;
+  sh.vertexShader = sh.vertexShader
+    .replace("void main() {", [
+      "attribute vec2 uvFlat; attribute vec3 aCenter; attribute vec4 aShard; attribute float aJit;",
+      "uniform float uShard; uniform float uRipple;",
+      "varying vec2 vFlatUv; varying float vTone;",
+      "void main() {",
+      "\tvFlatUv = uvFlat; vTone = 0.88 + 0.36 * aShard.y;",
+    ].join("\n"))
+    .replace("#include <displacementmap_vertex>", [
+      "#include <displacementmap_vertex>",
+      "vec3 sc = aCenter + objectNormal * texture2D( displacementMap, uvFlat ).x * displacementScale;",
+      "transformed = sc + ( transformed - sc ) * ( 0.965 - 0.07 * aShard.y * aShard.y );",
+      "transformed.z += aJit * 0.025 + aShard.x * 0.03 + sin( uRipple + aShard.z ) * 0.02 * aShard.w;",
+      "transformed += vec3( aCenter.xy * ( 0.6 + aShard.w ), aShard.x * 0.8 ) * uShard;",
+    ].join("\n"));
+}
+
+const gauss = rand => Math.sqrt(-2 * Math.log(rand() || 1e-9)) * Math.cos(2 * Math.PI * rand());
+
+// Bowyer-Watson Delaunay triangulation of [x, y] points; returns index triples.
+function delaunay(pts) {
+  const n = pts.length;
+  const P = pts.slice();
+  P.push([-1e3, -1e3], [1e3, -1e3], [0, 1e3]);
+  const tri = (a, b, c) => {
+    const [ax, ay] = P[a], [bx, by] = P[b], [cx, cy] = P[c];
+    const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+    const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+    const x = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d, y = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
+    return { v: [a, b, c], x, y, r2: (ax - x) ** 2 + (ay - y) ** 2 };
+  };
+  let tris = [tri(n, n + 1, n + 2)];
+  for (let i = 0; i < n; i++) {
+    const [px, py] = P[i], keep = [], edges = new Map();
+    for (const t of tris) {
+      if ((px - t.x) ** 2 + (py - t.y) ** 2 < t.r2) {
+        for (let k = 0; k < 3; k++) {
+          const u = t.v[k], w = t.v[(k + 1) % 3], key = u < w ? u + "," + w : w + "," + u;
+          edges.set(key, edges.has(key) ? null : [u, w]);
+        }
+      } else keep.push(t);
+    }
+    for (const e of edges.values()) if (e) keep.push(tri(e[0], e[1], i));
+    tris = keep;
+  }
+  return tris.filter(t => t.v.every(v => v < n)).map(t => t.v);
 }
