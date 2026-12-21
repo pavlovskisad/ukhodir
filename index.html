@@ -15,6 +15,8 @@
       @font-face { font-family: 'Archaism'; src: url('/fonts/Archaism-Ct1Wd25-Trial.otf') format('opentype'); font-weight: 400; font-style: normal; font-display: block; }
       * { margin: 0; padding: 0; box-sizing: border-box; }
       html, body, #root { min-height: 100dvh; }
+      /* no double-tap zoom, so a single tap is acted on without waiting for a second one */
+      html, body { touch-action: manipulation; }
       body { font-family: 'Satoshi', sans-serif; -webkit-font-smoothing: antialiased; }
     </style>
   </head>
