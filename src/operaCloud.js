@@ -18,8 +18,8 @@ import { OPERA_CUTOUTS } from "./portalsOpera.js";
 //   shows their depth; from behind they are dark hollow shells. Each triangle takes one averaged
 //   colour from the photo, so the figures read as low-poly shapes and faces stay abstract. Every third figure is a ghost:
 //   its depth map glowing as light (brighter where it comes toward you, dark at the edges)
-//   instead of its photo. On fading, the photos drain into that same glow before the figures
-//   shrink away.
+//   instead of its photo. The others arrive as ghosts, their photos filling in as they come
+//   out, and on fading the photos drain back into the glow before the figures shrink away.
 // - "flat": the figures are flat images projected from the camera, in a layer under the
 //   model's canvas when behind it and over it when in front.
 
@@ -100,7 +100,7 @@ export function createOperaCloud({ camera, controls, canvas, root, back, front, 
       if (local <= 0) continue;
       const e = easeOutBack(local);
       const f = clamp((fadeT - it.fadeDelay) / (1 - 0.55), 0, 1), fe = f * f * (3 - 2 * f); // fade-away progress
-      it.fade = f;
+      it.fade = f; it.local = local;
       const th = it.th0 + rotAcc * it.k + t * 0.025 * it.k;
       const ph = it.ph0 + Math.sin(rotAcc * 0.8 + it.q) * 0.22;
       const r = it.r0 * (1 + 0.15 * Math.sin(rotAcc * it.f + it.q)) * e;
@@ -312,7 +312,9 @@ function reliefView({ items, camera, root, front, getModel, rand }) {
         it.yaw += wrapAngle(want - it.yaw) * (1 - Math.exp(-dt * it.lag));
         const pitch = Math.atan2(look.y, Math.hypot(look.x, look.z)) * 0.7;
         g.rotation.set(-pitch, it.yaw + Math.sin(rotAcc * 0.9 + it.q) * 0.35, 0);
-        it.ghostU.value = it.ghost ? 1 : clamp(it.fade * 2.2, 0, 1);
+        // Figures arrive as ghosts and the photo fills in once they're mostly out; fading drains it back.
+        const arrive = clamp((it.local - 0.3) / 0.7, 0, 1), fill = arrive * arrive * (3 - 2 * arrive);
+        it.ghostU.value = it.ghost ? 1 : Math.max(1 - fill, clamp(it.fade * 2.2, 0, 1));
         it.mats[0].opacity = it.opacity;
         it.mats[1].opacity = it.opacity * (1 - 0.6 * it.ghostU.value); // ghosts barely show a back
       }
