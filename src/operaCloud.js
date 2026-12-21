@@ -11,8 +11,8 @@ import { OPERA_CUTOUTS } from "./portalsOpera.js";
 // reverses it) reshuffles the figures around their orbits at different speeds and directions
 // and zooms some in while others zoom out; tilting up or down shifts the zoom too.
 //
-// Three looks, picked with `look` (the page reads it from ?figures=clean or ?figures=flat):
-// - "relief" (default): each figure is a 3D relief pushed out of its photo by a depth
+// Three looks, picked with `look` (the page uses "clean" unless the URL has ?figures=scan or ?figures=flat):
+// - "relief" (?figures=scan): each figure is a 3D relief pushed out of its photo by a depth
 //   map, drawn in a full-page WebGL layer over the model's canvas. A depth-only copy of the
 //   model hides figures behind it. Figures turn toward the viewer lazily, so turning the model
 //   shows their depth; from behind they are dark hollow shells. They are meant to look like the
@@ -23,7 +23,7 @@ import { OPERA_CUTOUTS } from "./portalsOpera.js";
 //   its depth map glowing as light (brighter where it comes toward you, dark at the edges)
 //   instead of its photo. The others arrive as ghosts, their photos filling in as they come
 //   out, and on fading the photos pixelate and break up first, then drain into the glow as it goes.
-// - "clean": the same as "relief" but the photos stay as they are: sharp, unsmeared, with crisp
+// - "clean" (the page's default): the same as "relief" but the photos stay as they are: sharp, unsmeared, with crisp
 //   cut-out edges and a little less depth. Arriving and breaking up still work the same.
 // - "flat": the figures are flat images projected from the camera, in a layer under the
 //   model's canvas when behind it and over it when in front.

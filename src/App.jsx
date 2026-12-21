@@ -1159,7 +1159,7 @@ function PortalsPage(){
     controls.autoRotate=true;controls.autoRotateSpeed=2;
     controls.touches={ONE:THREE.TOUCH.ROTATE,TWO:THREE.TOUCH.DOLLY};
     let model=null;
-    const cloud=createOperaCloud({camera,controls,canvas:renderer.domElement,root:rootRef.current,back:backRef.current,front:frontRef.current,getModel:()=>model,onShownChange:setCloudShown,look:({flat:"flat",clean:"clean"})[new URLSearchParams(window.location.search).get("figures")]||"relief"});
+    const cloud=createOperaCloud({camera,controls,canvas:renderer.domElement,root:rootRef.current,back:backRef.current,front:frontRef.current,getModel:()=>model,onShownChange:setCloudShown,look:({flat:"flat",scan:"relief"})[new URLSearchParams(window.location.search).get("figures")]||"clean"});
     const loader=new USDLoader();
     loader.load("/kopalyny.usdz",(group)=>{
       const box=new THREE.Box3().setFromObject(group);
