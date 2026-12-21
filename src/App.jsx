@@ -1138,7 +1138,7 @@ function CardIndexPage({onOpenEvent,events,scrollRef,introRef}){
 function PortalsPage(){
   const mountRef=useRef(null);const rootRef=useRef(null);const backRef=useRef(null);const frontRef=useRef(null);
   const[loaded,setLoaded]=useState(false);
-  const[distorting,setDistorting]=useState(false);
+  const[distorting,setDistorting]=useState(false);const[cloudShown,setCloudShown]=useState(false);
   useEffect(()=>{if(!loaded)return;setDistorting(true);const t=setTimeout(()=>setDistorting(false),1150);return()=>clearTimeout(t)},[loaded]);
   useEffect(()=>{
     const el=mountRef.current;if(!el)return;
@@ -1159,7 +1159,7 @@ function PortalsPage(){
     controls.autoRotate=true;controls.autoRotateSpeed=2;
     controls.touches={ONE:THREE.TOUCH.ROTATE,TWO:THREE.TOUCH.DOLLY};
     let model=null;
-    const cloud=createOperaCloud({camera,controls,canvas:renderer.domElement,root:rootRef.current,back:backRef.current,front:frontRef.current,getModel:()=>model});
+    const cloud=createOperaCloud({camera,controls,canvas:renderer.domElement,root:rootRef.current,back:backRef.current,front:frontRef.current,getModel:()=>model,onShownChange:setCloudShown});
     const loader=new USDLoader();
     loader.load("/kopalyny.usdz",(group)=>{
       const box=new THREE.Box3().setFromObject(group);
@@ -1198,8 +1198,12 @@ function PortalsPage(){
     </svg>
     <div style={{position:"relative",zIndex:1,width:"min(80vw,500px)",height:"min(80vw,500px)",filter:distorting?"url(#portalDistort)":undefined}}>
       <div ref={mountRef} style={{width:"100%",height:"100%",position:"relative",opacity:loaded?undefined:0,animation:loaded?"portalOpen 1s steps(16,end) both":undefined}}/>
+      {loaded&&<div style={{position:"absolute",left:0,right:0,bottom:"14%",display:"flex",justifyContent:"center",pointerEvents:"none",opacity:cloudShown?0:1,transition:"opacity 0.5s ease"}}>
+        <style>{`@keyframes holdHintIn{0%{opacity:0;transform:translateY(6px)}100%{opacity:1;transform:translateY(0)}}@keyframes holdHintPulse{0%,100%{opacity:0.75}50%{opacity:0.3}}`}</style>
+        <div style={{animation:"holdHintIn 0.6s ease 1.6s both"}}><div style={{fontFamily:MONO,fontSize:12,color:"#fff",letterSpacing:1.5,textTransform:"lowercase",padding:"3px 8px",border:"1px solid rgba(255,255,255,0.35)",background:"rgba(0,0,0,0.35)",animation:"holdHintPulse 2.4s ease-in-out 2.2s infinite"}}>hold me</div></div>
+      </div>}
     </div>
-    {loaded&&<div style={{fontFamily:ARCH,fontSize:48,color:"rgba(255,255,255,0.15)",letterSpacing:"-1px",marginTop:-20,position:"relative",overflow:"hidden",animation:"captionRise 0.5s cubic-bezier(0.22,1,0.36,1) 700ms both"}}>under construction<style>{`@keyframes csBlink{0%,90%,100%{opacity:0.5}95%{opacity:0}}`}</style><div style={{position:"absolute",inset:0,background:"rgba(255,60,60,0.6)",animation:"csBlink 4s ease infinite",pointerEvents:"none"}}/></div>}
+    {loaded&&<div style={{fontFamily:ARCH,fontSize:26,color:"rgba(255,255,255,0.15)",letterSpacing:"-0.5px",marginTop:-6,position:"relative",overflow:"hidden",animation:"captionRise 0.5s cubic-bezier(0.22,1,0.36,1) 700ms both"}}>under construction<style>{`@keyframes csBlink{0%,90%,100%{opacity:0.5}95%{opacity:0}}`}</style><div style={{position:"absolute",inset:0,background:"rgba(255,60,60,0.6)",animation:"csBlink 4s ease infinite",pointerEvents:"none"}}/></div>}
   </div>);
 }
 

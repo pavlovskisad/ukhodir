@@ -26,7 +26,7 @@ const TAP_SLOP = 8;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const easeOutBack = x => { const c = 1.5; const y = x - 1; return 1 + (c + 1) * y * y * y + c * y * y; };
 
-export function createOperaCloud({ camera, controls, canvas, root, back, front, getModel }) {
+export function createOperaCloud({ camera, controls, canvas, root, back, front, getModel, onShownChange }) {
   let seed = 11;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const portrait = root.clientHeight > root.clientWidth;
@@ -91,10 +91,10 @@ export function createOperaCloud({ camera, controls, canvas, root, back, front, 
       if (fadeT >= 1) { openT = 0; fadeT = 0; }
     }
     if (openT === 0 && target === 0) {
-      if (shown) { shown = false; svg.style.opacity = "0"; items.forEach(it => { it.img.style.visibility = "hidden"; it.on = false; }); }
+      if (shown) { shown = false; onShownChange?.(false); svg.style.opacity = "0"; items.forEach(it => { it.img.style.visibility = "hidden"; it.on = false; }); }
       return;
     }
-    shown = true;
+    if (!shown) { shown = true; onShownChange?.(true); }
     const cr = canvas.getBoundingClientRect(), rr = root.getBoundingClientRect();
     const ox = cr.left - rr.left, oy = cr.top - rr.top;
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
