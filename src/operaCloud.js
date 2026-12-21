@@ -11,7 +11,7 @@ import { OPERA_CUTOUTS } from "./portalsOpera.js";
 // reverses it) reshuffles the figures around their orbits at different speeds and directions
 // and zooms some in while others zoom out; tilting up or down shifts the zoom too.
 //
-// Two looks, picked with `look`:
+// Three looks, picked with `look` (the page reads it from ?figures=clean or ?figures=flat):
 // - "relief" (default): each figure is a 3D relief pushed out of its photo by a depth
 //   map, drawn in a full-page WebGL layer over the model's canvas. A depth-only copy of the
 //   model hides figures behind it. Figures turn toward the viewer lazily, so turning the model
@@ -23,6 +23,8 @@ import { OPERA_CUTOUTS } from "./portalsOpera.js";
 //   its depth map glowing as light (brighter where it comes toward you, dark at the edges)
 //   instead of its photo. The others arrive as ghosts, their photos filling in as they come
 //   out, and on fading the photos pixelate and break up first, then drain into the glow as it goes.
+// - "clean": the same as "relief" but the photos stay as they are: sharp, unsmeared, with crisp
+//   cut-out edges and a little less depth. Arriving and breaking up still work the same.
 // - "flat": the figures are flat images projected from the camera, in a layer under the
 //   model's canvas when behind it and over it when in front.
 
@@ -63,7 +65,7 @@ export function createOperaCloud({ camera, controls, canvas, root, back, front, 
   });
 
   const crossFloor = look === "flat" ? 0.3 : 0.1; // opacity left where a front figure crosses the model
-  const view = look === "flat" ? flatView({ items, back, front }) : reliefView({ items, camera, root, front, getModel, rand });
+  const view = look === "flat" ? flatView({ items, back, front }) : reliefView({ items, camera, root, front, getModel, clean: look === "clean" });
 
   let shown = false, target = 0, openT = 0, fadeT = 0, rotAcc = 0, prevAz = controls.getAzimuthalAngle();
   let releaseAt = 0, shownSince = 0;
@@ -209,7 +211,7 @@ function flatView({ items, back, front }) {
   };
 }
 
-function reliefView({ items, camera, root, front, getModel, rand }) {
+function reliefView({ items, camera, root, front, getModel, clean }) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setClearColor(0x000000, 0);
@@ -233,7 +235,7 @@ function reliefView({ items, camera, root, front, getModel, rand }) {
     const ready = () => { if (--pending === 0) it.ready = true; };
     const map = loader.load(it.src, ready); map.colorSpace = THREE.SRGBColorSpace;
     const dmap = loader.load(it.src.replace("/opera/", "/opera/depth/").replace(".webp", ".png"), ready);
-    const common = { map, displacementMap: dmap, displacementScale: 0.3, alphaTest: 0.02, transparent: true, metalness: 0, roughness: 1 };
+    const common = { map, displacementMap: dmap, displacementScale: clean ? 0.22 : 0.3, alphaTest: 0.02, transparent: true, metalness: 0, roughness: 1 };
     // The depth map doubles as an emissive map for the glowing ghost look (scaled by uGhost below).
     const faceMat = new THREE.MeshStandardMaterial({ ...common, emissive: 0xffffff, emissiveMap: dmap, side: THREE.FrontSide });
     const shellMat = new THREE.MeshStandardMaterial({ ...common, color: 0x3a3a3a, side: THREE.BackSide });
@@ -241,8 +243,8 @@ function reliefView({ items, camera, root, front, getModel, rand }) {
     // away from its edges inward (arriving and fading).
     it.ghostU = { value: it.ghost ? 1 : 0 }; it.meltU = { value: 1 }; it.digU = { value: 0 }; it.timeU = { value: 0 }; it.clockU = { value: 0 };
     const u = { uGhost: it.ghostU, uMelt: it.meltU, uDigital: it.digU, uTime: it.timeU, uClock: it.clockU, uSeed: { value: it.q * 10 }, uAspect: { value: aspect } };
-    faceMat.onBeforeCompile = sh => scanShader(sh, u, true);
-    shellMat.onBeforeCompile = sh => scanShader(sh, u, false);
+    faceMat.onBeforeCompile = sh => scanShader(sh, u, true, clean);
+    shellMat.onBeforeCompile = sh => scanShader(sh, u, false, clean);
     const g = new THREE.Group();
     g.add(new THREE.Mesh(geo, faceMat), new THREE.Mesh(geo, shellMat));
     g.rotation.order = "YXZ"; g.visible = false;
@@ -323,7 +325,12 @@ float vnoise( vec2 p ) {
 }
 float fbm( vec2 p ) { return vnoise( p ) * 0.55 + vnoise( p * 2.3 ) * 0.3 + vnoise( p * 5.1 ) * 0.15; }
 `;
-function scanShader(sh, u, face) {
+function scanShader(sh, u, face, clean) {
+  // The clean look keeps the photo as it is: no smear, no blur, a crisp cut-out edge that only
+  // goes ragged while the figure is arriving or breaking up.
+  const smear = clean ? "0.0" : "1.0", blur = clean ? 0.0 : 1.0;
+  const rag = clean ? "clamp( ( uMelt + dg ) * 3.0, 0.0, 1.0 )" : "1.0";
+  const b = x => (x * blur).toFixed(2);
   Object.assign(sh.uniforms, u);
   sh.vertexShader = sh.vertexShader
     // Smooth normals from the depth map's slope, and displacement straight out of the plane.
@@ -350,14 +357,14 @@ function scanShader(sh, u, face) {
       "float keep = step( dg * 1.25 - 0.1 + ( hash2( blk + tick * 0.37 ) - 0.5 ) * 0.08 * dg, hash2( blk + uSeed ) );",
       "vec2 np = auv * vec2( uAspect, 1.0 ) * 5.0 + uSeed;",
       "vec2 warp = vec2( fbm( np + uTime ), fbm( np + 7.3 - uTime ) ) - 0.5;",
-      "vec2 wuv = auv + warp * 0.075 + ( vec2( fbm( np * 0.4 - uTime ), fbm( np * 0.4 + 2.7 ) ) - 0.5 ) * 0.05;",
-      "float edge = texture2D( map, wuv, 2.5 ).a + ( fbm( np * 1.7 + 3.1 + uTime * 0.5 ) - 0.5 ) * 0.75 - uMelt;",
-      "diffuseColor.a *= mix( smoothstep( 0.4, 0.6, edge ), step( 0.5, edge ), step( 0.001, dg ) ) * keep;",
-      face ? "vec3 col = mix( texture2D( map, wuv, 2.6 ).rgb, texture2D( map, wuv, 3.8 ).rgb, 0.45 );" : "",
+      `vec2 wuv = auv + ( warp * 0.075 + ( vec2( fbm( np * 0.4 - uTime ), fbm( np * 0.4 + 2.7 ) ) - 0.5 ) * 0.05 ) * ${smear};`,
+      `float edge = texture2D( map, wuv, ${clean ? "0.5" : "2.5"} ).a + ( fbm( np * 1.7 + 3.1 + uTime * 0.5 ) - 0.5 ) * 0.75 * ${rag} - uMelt;`,
+      `diffuseColor.a *= mix( smoothstep( ${clean ? "0.47, 0.53" : "0.4, 0.6"}, edge ), step( 0.5, edge ), step( 0.001, dg ) ) * keep;`,
+      face ? `vec3 col = mix( texture2D( map, wuv, ${b(2.6)} ).rgb, texture2D( map, wuv, ${b(3.8)} ).rgb, ${clean ? "0.0" : "0.45"} );` : "",
       // Glitching rows split their colour channels.
-      face ? "col.r = mix( col.r, texture2D( map, wuv + vec2( 0.04 * dg, 0.0 ), 2.6 ).r, gl ); col.b = mix( col.b, texture2D( map, wuv - vec2( 0.04 * dg, 0.0 ), 2.6 ).b, gl );" : "",
+      face ? `col.r = mix( col.r, texture2D( map, wuv + vec2( 0.04 * dg, 0.0 ), ${b(2.6)} ).r, gl ); col.b = mix( col.b, texture2D( map, wuv - vec2( 0.04 * dg, 0.0 ), ${b(2.6)} ).b, gl );` : "",
       face ? "diffuseColor.rgb *= col * ( 1.0 - uGhost );" : "",
     ].join("\n\t"));
   if (face) sh.fragmentShader = sh.fragmentShader
-    .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance *= texture2D( emissiveMap, wuv, 1.0 ).rgb * uGhost;");
+    .replace("#include <emissivemap_fragment>", `totalEmissiveRadiance *= texture2D( emissiveMap, wuv, ${b(1.0)} ).rgb * uGhost;`);
 }
