@@ -21,7 +21,7 @@ import { OPERA_CUTOUTS } from "./portalsOpera.js";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const PX_H = 240; // CSS height every figure is laid out at; per-frame size is a transform scale
 const OPEN_S = 0.9; // seconds for the whole cloud to fly out
-const FADE_S = 2.6; // seconds for the whole cloud to fade away
+const FADE_S = 5.5; // seconds for the whole cloud to fade away
 const RETURN_S = 0.5; // seconds to bring a fading cloud back
 const TAP_MS = 350; // a press shorter than this, without moving, is a tap
 const HOLO = ["#00fff0", "#7a5cff", "#ff4fd8", "#ffe14f", "#00fff0"];
