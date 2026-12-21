@@ -16,8 +16,9 @@ import { OPERA_CUTOUTS } from "./portalsOpera.js";
 //   map, drawn in a full-page WebGL layer over the model's canvas. A depth-only copy of the
 //   model hides figures behind it. Figures turn toward the viewer lazily, so turning the model
 //   shows their depth; from behind they are dark hollow shells. Every third figure is a ghost:
-//   pale untextured clay showing only its relief. On fading, the photos drain into that same
-//   ghostly clay before the figures shrink away.
+//   its depth map glowing as light (brighter where it comes toward you, dark at the edges)
+//   instead of its photo. On fading, the photos drain into that same glow before the figures
+//   shrink away.
 // - "flat": the figures are flat images projected from the camera, in a layer under the
 //   model's canvas when behind it and over it when in front.
 
@@ -51,7 +52,7 @@ export function createOperaCloud({ camera, controls, canvas, root, back, front, 
       f: 0.6 + rand() * 1.4, q: rand() * 6.28, // radial in/out
       g: 0.8 + rand() * 1.8, s: rand() * 6.28, zs: rand() < 0.5 ? -1 : 1, // zoom
       lag: 1.2 + rand() * 3.5, // relief look: how quickly a figure turns back toward the viewer
-      ghost: i % 3 === 1, // relief look: drawn as untextured clay
+      ghost: i % 3 === 1, // relief look: drawn as its glowing depth map
       delay: rand() * 0.45, fadeDelay: rand() * 0.55, bob: rand() * 6.28,
       pos: new THREE.Vector3(), visible: false, worldH: 0, depth: 0, front: false, opacity: 0, sx: 0, sy: 0,
     };
@@ -238,13 +239,15 @@ function reliefView({ items, camera, root, front, getModel, rand }) {
     const map = loader.load(it.src, ready); map.colorSpace = THREE.SRGBColorSpace;
     const dmap = loader.load(it.src.replace("/opera/", "/opera/depth/").replace(".webp", ".png"), ready);
     const common = { map, displacementMap: dmap, displacementScale: 0.3, alphaTest: 0.5, transparent: true, flatShading: true, metalness: 0 };
-    const faceMat = new THREE.MeshStandardMaterial({ ...common, roughness: 0.85, side: THREE.FrontSide });
-    // uGhost 0..1 swaps the photo's colour for pale clay, keeping its cut-out silhouette.
+    // The depth map doubles as an emissive map for the glowing ghost look (scaled by uGhost below).
+    const faceMat = new THREE.MeshStandardMaterial({ ...common, emissive: 0xffffff, emissiveMap: dmap, roughness: 0.85, side: THREE.FrontSide });
+    // uGhost 0..1 swaps the photo for its depth map glowing as light, keeping the cut-out silhouette.
     it.ghostU = { value: it.ghost ? 1 : 0 };
     faceMat.onBeforeCompile = sh => {
       sh.uniforms.uGhost = it.ghostU;
       sh.fragmentShader = sh.fragmentShader.replace("void main() {", "uniform float uGhost;\nvoid main() {")
-        .replace("#include <map_fragment>", "#include <map_fragment>\n\tdiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.74, 0.76, 0.8), uGhost);");
+        .replace("#include <map_fragment>", "#include <map_fragment>\n\tdiffuseColor.rgb *= 1.0 - uGhost;")
+        .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= uGhost;");
     };
     const shellMat = new THREE.MeshStandardMaterial({ ...common, color: 0x3a3a3a, roughness: 1, side: THREE.BackSide });
     const g = new THREE.Group();
@@ -293,7 +296,8 @@ function reliefView({ items, camera, root, front, getModel, rand }) {
         const pitch = Math.atan2(look.y, Math.hypot(look.x, look.z)) * 0.7;
         g.rotation.set(-pitch, it.yaw + Math.sin(rotAcc * 0.9 + it.q) * 0.35, 0);
         it.ghostU.value = it.ghost ? 1 : clamp(it.fade * 2.2, 0, 1);
-        it.mats[0].opacity = it.mats[1].opacity = it.opacity * (it.ghost ? 0.8 : 1);
+        it.mats[0].opacity = it.opacity;
+        it.mats[1].opacity = it.opacity * (1 - 0.6 * it.ghostU.value); // ghosts barely show a back
       }
       renderer.render(scene, cam); drawn = true;
     },
