@@ -15,7 +15,8 @@ import { OPERA_CUTOUTS } from "./portalsOpera.js";
 // - "relief" (default): each figure is a low-poly 3D relief pushed out of its photo by a depth
 //   map, drawn in a full-page WebGL layer over the model's canvas. A depth-only copy of the
 //   model hides figures behind it. Figures turn toward the viewer lazily, so turning the model
-//   shows their depth; from behind they are dark hollow shells. Every third figure is a ghost:
+//   shows their depth; from behind they are dark hollow shells. Each triangle takes one averaged
+//   colour from the photo, so the figures read as low-poly shapes and faces stay abstract. Every third figure is a ghost:
 //   its depth map glowing as light (brighter where it comes toward you, dark at the edges)
 //   instead of its photo. On fading, the photos drain into that same glow before the figures
 //   shrink away.
@@ -223,8 +224,8 @@ function reliefView({ items, camera, root, front, getModel, rand }) {
   const disposables = [];
   for (const it of items) {
     const aspect = it.w / it.h;
-    const segY = 22, segX = Math.max(4, Math.round(segY * aspect));
-    const geo = new THREE.PlaneGeometry(aspect, 1, segX, segY);
+    const segY = 16, segX = Math.max(3, Math.round(segY * aspect));
+    let geo = new THREE.PlaneGeometry(aspect, 1, segX, segY);
     // Nudge inner vertices a little so the facets are irregular, like a rough scan.
     const p = geo.attributes.position, cw = aspect / segX, ch = 1 / segY;
     for (let i = 0; i < p.count; i++) {
@@ -234,6 +235,15 @@ function reliefView({ items, camera, root, front, getModel, rand }) {
       p.setY(i, p.getY(i) + (rand() - 0.5) * ch * 0.5);
       p.setZ(i, (rand() - 0.5) * 0.015);
     }
+    // Every triangle gets its own copy of its corners plus the UV of its centre, so the shader
+    // can colour the whole triangle from one spot of the photo.
+    geo = geo.toNonIndexed();
+    const uv = geo.attributes.uv, flat = new Float32Array(uv.count * 2);
+    for (let t = 0; t < uv.count; t += 3) {
+      const u = (uv.getX(t) + uv.getX(t + 1) + uv.getX(t + 2)) / 3, v = (uv.getY(t) + uv.getY(t + 1) + uv.getY(t + 2)) / 3;
+      for (let k = 0; k < 3; k++) { flat[(t + k) * 2] = u; flat[(t + k) * 2 + 1] = v; }
+    }
+    geo.setAttribute("uvFlat", new THREE.BufferAttribute(flat, 2));
     let pending = 2;
     const ready = () => { if (--pending === 0) it.ready = true; };
     const map = loader.load(it.src, ready); map.colorSpace = THREE.SRGBColorSpace;
@@ -243,11 +253,18 @@ function reliefView({ items, camera, root, front, getModel, rand }) {
     const faceMat = new THREE.MeshStandardMaterial({ ...common, emissive: 0xffffff, emissiveMap: dmap, roughness: 0.85, side: THREE.FrontSide });
     // uGhost 0..1 swaps the photo for its depth map glowing as light, keeping the cut-out silhouette.
     it.ghostU = { value: it.ghost ? 1 : 0 };
+    // Colour (photo or glow) is read once per triangle at its centre, blurred by a mip-level bias so
+    // it's that patch's average; the outline still follows the photo's cut-out edge pixel by pixel.
     faceMat.onBeforeCompile = sh => {
       sh.uniforms.uGhost = it.ghostU;
-      sh.fragmentShader = sh.fragmentShader.replace("void main() {", "uniform float uGhost;\nvoid main() {")
-        .replace("#include <map_fragment>", "#include <map_fragment>\n\tdiffuseColor.rgb *= 1.0 - uGhost;")
-        .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= uGhost;");
+      sh.vertexShader = sh.vertexShader.replace("void main() {", "attribute vec2 uvFlat;\nvarying vec2 vFlatUv;\nvoid main() {\n\tvFlatUv = uvFlat;");
+      sh.fragmentShader = sh.fragmentShader.replace("void main() {", "uniform float uGhost;\nvarying vec2 vFlatUv;\nvoid main() {")
+        .replace("#include <map_fragment>", [
+          "vec4 patchColor = texture2D( map, vFlatUv, 2.5 );",
+          "diffuseColor.rgb *= patchColor.rgb * ( 1.0 - uGhost );",
+          "diffuseColor.a *= texture2D( map, vMapUv ).a;",
+        ].join("\n\t"))
+        .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance *= texture2D( emissiveMap, vFlatUv ).rgb * uGhost;");
     };
     const shellMat = new THREE.MeshStandardMaterial({ ...common, color: 0x3a3a3a, roughness: 1, side: THREE.BackSide });
     const g = new THREE.Group();
