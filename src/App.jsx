@@ -170,7 +170,7 @@ function scrollPageToTop(){
 }
 
 function Menu({page,setPage,introRef}){
-  const pages=["cardindex","list","riddles","portals"];
+  const pages=["cardindex","everything","list","riddles","portals"];
   const isMob=typeof window!=="undefined"&&window.innerWidth<=768;
   const[intro]=useState(()=>!!(introRef&&introRef.current));
   const delay=intro?800:80;
@@ -231,7 +231,7 @@ function YearCarousel({years,yearFilter,setYearFilter,dk}){
   </div>);
 }
 
-function BottomBar({search,setSearch,onTop,onBottom,onToggleMode,modeLabel,onPrev,onNext,matchIdx,matchCount,years,yearFilter,setYearFilter,introDelay=220,skipIntro,filters}){
+function BottomBar({search,setSearch,onTop,onBottom,onPrev,onNext,matchIdx,matchCount,years,yearFilter,setYearFilter,introDelay=220,skipIntro,filters}){
   const dk=typeof window!=="undefined"&&window.innerWidth>768;
   const bs={width:dk?42:30,height:dk?42:30,flexShrink:0,border:"1px solid rgba(0,0,0,0.08)",background:"rgba(255,255,255,0.4)",cursor:"pointer",fontFamily:MONO,fontSize:dk?16:12,display:"flex",alignItems:"center",justifyContent:"center",padding:0,color:"#000"};
   const hm=search.trim()&&matchCount>0;
@@ -250,7 +250,6 @@ function BottomBar({search,setSearch,onTop,onBottom,onToggleMode,modeLabel,onPre
       </div>
       {!hm&&<button style={bs} onClick={onTop}>▲</button>}{!hm&&<button style={bs} onClick={onBottom}>▼</button>}
       {hm&&<button style={bs} onClick={onPrev}>‹</button>}{hm&&<span style={{fontFamily:MONO,fontSize:dk?15:11,color:"rgba(0,0,0,0.35)",whiteSpace:"nowrap",letterSpacing:0,minWidth:dk?48:36,textAlign:"center"}}>{matchIdx+1}/{matchCount}</span>}{hm&&<button style={bs} onClick={onNext}>›</button>}
-      <button onClick={onToggleMode} style={{fontFamily:MONO,fontSize:dk?18:14,fontWeight:700,padding:dk?"8px 36px":"2px 16px",background:"rgba(74,246,38,0.06)",border:`1.5px solid ${GREEN}`,cursor:"pointer",color:"#000",letterSpacing:0.3,whiteSpace:"nowrap",height:dk?46:34,flexShrink:0,position:"relative",overflow:"hidden",textTransform:"lowercase",display:"flex",alignItems:"center",justifyContent:"center"}}>{modeLabel}</button>
     </div>
     {filters&&<div key="filters" style={{display:"flex",gap:dk?14:6,justifyContent:"space-between",alignItems:"baseline",paddingTop:2,animation:bottomAnim}}>{filters.options.map((s,ti)=>{const tabDelay=(animateBottom?380:0)+ti*60;const active=filters.active===s;return(<span key={s} onClick={()=>filters.setActive(s)} style={{fontFamily:ARCH,fontSize:dk?34:19,fontWeight:400,padding:0,background:"none",border:"none",cursor:"pointer",color:active?BLUE:"rgba(0,0,0,0.12)",letterSpacing:dk?"-0.5px":"0px",textTransform:"lowercase",whiteSpace:"nowrap",transition:"color 0.15s ease",animation:`filterTabPop 0.38s cubic-bezier(0.34,1.56,0.64,1) ${tabDelay}ms both`}}>{s}</span>)})}</div>}
     {!filters&&years&&years.length>1&&<div key="years" style={{animation:bottomAnim}}><YearCarousel years={years} yearFilter={yearFilter} setYearFilter={setYearFilter} dk={dk}/></div>}
@@ -389,14 +388,13 @@ const DeskRow=memo(function DeskRow({e,q,anim,ri}){
   </div>);
 });
 /* ── List Page — dual card transitions ── */
-function ListPage({events,onOpenEvent,idxRef,searchRef,yearRef,modeRef,scrollRef,progTermsRef,evScrollRef,evSecRef,cameFromEvRef}){
+function ListPage({events,onOpenEvent,mode,setMode,idxRef,searchRef,yearRef,scrollRef,progTermsRef,evScrollRef,evSecRef,cameFromEvRef}){
   const reversed=useMemo(()=>[...events].reverse(),[events]);
-  const[search,_setSearch]=useState(searchRef?.current||"");const[idx,_setIdx]=useState(idxRef?.current||0);const[mode,_setMode]=useState(modeRef?.current||"list");
+  const[search,_setSearch]=useState(searchRef?.current||"");const[idx,_setIdx]=useState(idxRef?.current||0);
   const[progTerms,_setProgTerms]=useState(()=>progTermsRef?.current||null);
   const setProgTerms=v=>{_setProgTerms(v);if(progTermsRef)progTermsRef.current=v};
   const setSearch=v=>{setProgTerms(null);_setSearch(v);if(searchRef)searchRef.current=v};
   const setIdx=v=>{_setIdx(v);if(idxRef)idxRef.current=v};
-  const setMode=v=>{_setMode(v);if(modeRef)modeRef.current=v};
   const[selected,setSelected]=useState(false);const selBlink=useSelBlink();
   const[yearFilter,_setYearFilter]=useState(yearRef?.current||"all");
   const setYearFilter=v=>{_setYearFilter(v);if(yearRef)yearRef.current=v};
@@ -525,10 +523,15 @@ function ListPage({events,onOpenEvent,idxRef,searchRef,yearRef,modeRef,scrollRef
   const everything=useMemo(()=>({events:reversed.map(e=>e.n).sort(),performers:PERFORMERS,pieces:PROGRAMS,places:[...new Set(reversed.map(e=>e.pl))].sort(),tags:[...new Set(reversed.flatMap(evTags).filter(Boolean))].sort()}),[reversed]);
   const[evSec,_setEvSec]=useState(()=>evSecRef?.current||"events");
   const setEvSec=v=>{_setEvSec(v);if(evSecRef)evSecRef.current=v};
+  // Everything and the list are separate menu pages sharing this component. Going /everything → /list
+  // from the menu slides the card in; a tap on an Everything item lands on its result with no slide.
+  // The index keeps its scroll position (evScrollRef) across page switches, restored once per mount.
+  const evJump=useRef(false);const prevMode=useRef(mode);const evEl=useRef(null);
+  useLayoutEffect(()=>{if(prevMode.current==="everything"&&mode==="list"&&!evJump.current){navKey.current++;setEnterDir("Up")}evJump.current=false;prevMode.current=mode},[mode]);
   const saveEvScroll=()=>{if(evScrollRef){const el=document.querySelector('[data-scroll-container]');if(el)evScrollRef.current=el.scrollTop}};
-  const setSearchSwitch=useCallback(v=>{setSearch(v);if(mode==="everything"&&v.trim().length>0){saveEvScroll();syncCameFromEv(true);setMode("list");setIdx(0);setEnterDir("None")}},[mode]);
-  const jumpFrom=useCallback((t,sec)=>{saveEvScroll();setYearFilter("all");setSearch(t);syncCameFromEv(sec||true);setMode("list");setIdx(0);setEnterDir("None")},[]);
-  const jumpFromProgram=useCallback(t=>{const dash=t.match(/\s[—–\-]\s/);let composer="",title="",names=[];if(dash){composer=t.slice(0,dash.index).trim();names=composer.split(/,\s*(?:with\s+)?|(?:^|\s)with\s+/).map(n=>n.trim().replace(/\s*\(.*?\)\s*/g,"")).filter(Boolean);const rest=t.slice(dash.index+dash[0].length);const ym=rest.match(/^(.+?)\s*[\(\[]/);title=ym?ym[1].trim():rest.split(/ for /)[0].trim();}else{title=t.split(/ for /)[0].trim();}saveEvScroll();setYearFilter("all");_setSearch(t);if(searchRef)searchRef.current=t;setProgTerms({composer:strip(composer),title:strip(title),names:names.map(n=>strip(n)),raw:t});syncCameFromEv(true);setMode("list");setIdx(0);setEnterDir("None")},[]);
+  const setSearchSwitch=useCallback(v=>{setSearch(v);if(mode==="everything"&&v.trim().length>0){evJump.current=true;saveEvScroll();syncCameFromEv(true);setMode("list");setIdx(0);setEnterDir("None")}},[mode]);
+  const jumpFrom=useCallback((t,sec)=>{evJump.current=true;saveEvScroll();setYearFilter("all");setSearch(t);syncCameFromEv(sec||true);setMode("list");setIdx(0);setEnterDir("None")},[]);
+  const jumpFromProgram=useCallback(t=>{const dash=t.match(/\s[—–\-]\s/);let composer="",title="",names=[];if(dash){composer=t.slice(0,dash.index).trim();names=composer.split(/,\s*(?:with\s+)?|(?:^|\s)with\s+/).map(n=>n.trim().replace(/\s*\(.*?\)\s*/g,"")).filter(Boolean);const rest=t.slice(dash.index+dash[0].length);const ym=rest.match(/^(.+?)\s*[\(\[]/);title=ym?ym[1].trim():rest.split(/ for /)[0].trim();}else{title=t.split(/ for /)[0].trim();}evJump.current=true;saveEvScroll();setYearFilter("all");_setSearch(t);if(searchRef)searchRef.current=t;setProgTerms({composer:strip(composer),title:strip(title),names:names.map(n=>strip(n)),raw:t});syncCameFromEv(true);setMode("list");setIdx(0);setEnterDir("None")},[]);
 
   const ev=filtered[idx];
   // Restore & save desktop scroll position
@@ -564,12 +567,12 @@ function ListPage({events,onOpenEvent,idxRef,searchRef,yearRef,modeRef,scrollRef
   const filterCounts=useMemo(()=>Object.fromEntries(Object.keys(everything).map(s=>[s,everything[s].length])),[everything]);
   if(mode==="everything"){const topH=evBarBottom;const items=everything[evSec]||[];const evBase=skipBarIntro?150:500;const restoreScroll=evScrollRef?.current||0;return(<>
     <style>{`@keyframes evItemWave{0%{opacity:0;transform:translateY(14px)}100%{opacity:1;transform:translateY(0)}}`}</style>
-    <div data-scroll-container ref={el=>{if(el&&restoreScroll){requestAnimationFrame(()=>{el.scrollTop=restoreScroll;evScrollRef.current=0})}}} style={{position:"fixed",top:topH,left:0,right:0,bottom:0,overflowY:"auto",WebkitOverflowScrolling:"touch",background:"white",zIndex:1}}>
+    <div data-scroll-container ref={el=>{if(el&&evEl.current!==el){evEl.current=el;if(restoreScroll)requestAnimationFrame(()=>{el.scrollTop=restoreScroll})}}} onScroll={e=>{if(evScrollRef)evScrollRef.current=e.currentTarget.scrollTop}} style={{position:"fixed",top:topH,left:0,right:0,bottom:0,overflowY:"auto",WebkitOverflowScrolling:"touch",background:"white",zIndex:1}}>
       <div key={evSec} style={{padding:isDesk?"14px 20px 40px":"14px 14px 40px"}}><div style={{fontFamily:FONT,fontSize:"clamp(13px,2.3vw,16px)",lineHeight:2,color:"#000"}}>
         {items.map((item,i)=>{const useBold=evSec==="performers"||evSec==="pieces";const getSortPos=s=>{if(evSec==="pieces"){const dm=s.match(/\s[—–\-]\s/);if(dm){const first=s.slice(0,dm.index).split(',')[0].trim();const ls=first.lastIndexOf(' ');return ls>=0?ls+1:0}}if(s.startsWith("L'"))return 2;if(s.startsWith("La "))return 3;if(s.startsWith("Ensemble "))return 9;const ls=s.lastIndexOf(' ');if(ls<0)return 0;if(/^(Choir|Ensemble|Orchestra|Quartet|House|Theatre|Ludus|Maniera|Copenhagen|Sforzando|Radar|Stuttgart|Temporis|Soloists|Voice|Armé|Ukraine|Kyiv)$/i.test(s.slice(ls+1)))return 0;if(s===s.toUpperCase())return 0;return ls+1;};const pos=useBold?getSortPos(item):0;const renderItem=useBold?<>{item.slice(0,pos)}<span style={{fontWeight:700}}>{item[pos]}</span>{item.slice(pos+1)}</>:item;return<div key={i} onClick={()=>evSec==="pieces"?jumpFromProgram(item):jumpFrom(item,evSec)} style={{padding:"2px 0",borderBottom:"1px solid rgba(0,0,0,0.025)",cursor:"pointer",textTransform:evSec==="tags"?"uppercase":"none",transition:"transform 0.12s ease,background 0.12s ease",transformOrigin:"left center",animation:`evItemWave 0.3s cubic-bezier(0.25,0.8,0.3,1) ${evBase+Math.min(i,70)*13}ms backwards`}} onMouseEnter={e=>{e.currentTarget.style.background="rgba(74,246,38,0.06)";e.currentTarget.style.transform="scale(0.985)"}} onMouseLeave={e=>{e.currentTarget.style.background="none";e.currentTarget.style.transform="none"}}>{renderItem}</div>})}
       </div></div>
     </div>
-    <BottomBar search={search} setSearch={setSearchSwitch} onTop={()=>{const el=document.querySelector('[data-scroll-container]');if(el)el.scrollTo({top:0,behavior:"smooth"})}} onBottom={()=>{const el=document.querySelector('[data-scroll-container]');if(el)el.scrollTo({top:el.scrollHeight,behavior:"smooth"})}} onToggleMode={()=>{setEnterDir("Up");navKey.current++;setMode("list")}} modeLabel="cards" introDelay={300} skipIntro={skipBarIntro} filters={{options:Object.keys(everything),counts:filterCounts,active:evSec,setActive:setEvSec}}/></>)}
+    <BottomBar search={search} setSearch={setSearchSwitch} onTop={()=>{const el=document.querySelector('[data-scroll-container]');if(el)el.scrollTo({top:0,behavior:"smooth"})}} onBottom={()=>{const el=document.querySelector('[data-scroll-container]');if(el)el.scrollTo({top:el.scrollHeight,behavior:"smooth"})}} introDelay={300} skipIntro={skipBarIntro} filters={{options:Object.keys(everything),counts:filterCounts,active:evSec,setActive:setEvSec}}/></>)}
 
   // ── DESKTOP: virtualized table rows ──
   if(isDesk){
@@ -598,7 +601,7 @@ function ListPage({events,onOpenEvent,idxRef,searchRef,yearRef,modeRef,scrollRef
         {filtered.slice(si,ei).map((e,i)=><DeskRow key={e.id} e={e} q={q} anim={ia} ri={si+i}/>)}
         {bPad>0&&<div style={{height:bPad}}/>}
       </div>
-      <BottomBar search={search} setSearch={setSearch} onTop={()=>window.scrollTo({top:0,behavior:"smooth"})} onBottom={()=>window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"})} onToggleMode={()=>setMode("everything")} modeLabel="everything" onPrev={()=>{const n=deskIdx<=0?filtered.length-1:deskIdx-1;setDeskIdx(n);let y=hdrOff;for(let i=0;i<n;i++)y+=gH(filtered[i].id);window.scrollTo({top:Math.max(0,y-window.innerHeight/3),behavior:"smooth"})}} onNext={()=>{const n=deskIdx>=filtered.length-1?0:deskIdx+1;setDeskIdx(n);let y=hdrOff;for(let i=0;i<n;i++)y+=gH(filtered[i].id);window.scrollTo({top:Math.max(0,y-window.innerHeight/3),behavior:"smooth"})}} matchIdx={deskIdx} matchCount={search.trim()?filtered.length:0} years={years} yearFilter={yearFilter} setYearFilter={setYearFilter} introDelay={300} skipIntro={skipBarIntro}/>
+      <BottomBar search={search} setSearch={setSearch} onTop={()=>window.scrollTo({top:0,behavior:"smooth"})} onBottom={()=>window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"})} onPrev={()=>{const n=deskIdx<=0?filtered.length-1:deskIdx-1;setDeskIdx(n);let y=hdrOff;for(let i=0;i<n;i++)y+=gH(filtered[i].id);window.scrollTo({top:Math.max(0,y-window.innerHeight/3),behavior:"smooth"})}} onNext={()=>{const n=deskIdx>=filtered.length-1?0:deskIdx+1;setDeskIdx(n);let y=hdrOff;for(let i=0;i<n;i++)y+=gH(filtered[i].id);window.scrollTo({top:Math.max(0,y-window.innerHeight/3),behavior:"smooth"})}} matchIdx={deskIdx} matchCount={search.trim()?filtered.length:0} years={years} yearFilter={yearFilter} setYearFilter={setYearFilter} introDelay={300} skipIntro={skipBarIntro}/>
       <FloatingDice onRoll={()=>{const e=filtered[Math.floor(Math.random()*filtered.length)];if(e)onOpenEvent?.(e)}} introDelay={2000}/>
     </div>);
   }
@@ -623,7 +626,7 @@ function ListPage({events,onOpenEvent,idxRef,searchRef,yearRef,modeRef,scrollRef
       </div></div>:
         <div style={{display:"flex",alignItems:"center",justifyContent:"center",height:"100vh",fontFamily:FONT,fontSize:16,color:"rgba(0,0,0,0.12)"}}>no events match "{search}"</div>}
     </div>
-    <BottomBar search={search} setSearch={setSearch} onTop={()=>{setEnterDir("Down");setIdx(0)}} onBottom={()=>{setEnterDir("Up");setIdx(filtered.length-1)}} onToggleMode={()=>setMode("everything")} modeLabel="everything" onPrev={()=>{const n=idx<=0?filtered.length-1:idx-1;go(n,"Down")}} onNext={()=>{const n=idx>=filtered.length-1?0:idx+1;go(n,"Up")}} matchIdx={idx} matchCount={filtered.length} years={years} yearFilter={yearFilter} setYearFilter={setYearFilter} introDelay={300} skipIntro={skipBarIntro}/>
+    <BottomBar search={search} setSearch={setSearch} onTop={()=>{setEnterDir("Down");setIdx(0)}} onBottom={()=>{setEnterDir("Up");setIdx(filtered.length-1)}} onPrev={()=>{const n=idx<=0?filtered.length-1:idx-1;go(n,"Down")}} onNext={()=>{const n=idx>=filtered.length-1?0:idx+1;go(n,"Up")}} matchIdx={idx} matchCount={filtered.length} years={years} yearFilter={yearFilter} setYearFilter={setYearFilter} introDelay={300} skipIntro={skipBarIntro}/>
     <FloatingDice onRoll={goRandom} introDelay={1100}/>
   </div>);
 }
@@ -1442,9 +1445,9 @@ export default function App(){
   const cardIntroRef=useRef(false);
   const[bootingCard,setBootingCard]=useState(false);
   const startBooting=useCallback(()=>{setBootingCard(true);setTimeout(()=>{cardIntroRef.current=true;setBootingCard(false);setPage("cardindex")},700)},[]);
-  const listIdxRef=useRef(0);const listSearchRef=useRef("");const listYearRef=useRef("all");const listModeRef=useRef("list");const listScrollRef=useRef(0);const listProgTermsRef=useRef(null);const listEvScrollRef=useRef(0);const listEvSecRef=useRef("events");const listCameFromEvRef=useRef(false);
+  const listIdxRef=useRef(0);const listSearchRef=useRef("");const listYearRef=useRef("all");const listScrollRef=useRef(0);const listProgTermsRef=useRef(null);const listEvScrollRef=useRef(0);const listEvSecRef=useRef("events");const listCameFromEvRef=useRef(false);
   const handleOpenEvent=(ev)=>{setPrevPage(page);setOpenEvent(ev);window.history.pushState({event:ev.id},"","/event/"+ev.id);window.scrollTo(0,0)};
-  const handleBack=useCallback(()=>{setOpenEvent(null);if(listCameFromEvRef.current){listCameFromEvRef.current=false;listModeRef.current="everything";listSearchRef.current="";listProgTermsRef.current=null}if(prevPage)setPage(prevPage);window.history.pushState({},"","/")},[prevPage]);
+  const handleBack=useCallback(()=>{setOpenEvent(null);if(prevPage==="list"&&listCameFromEvRef.current){listCameFromEvRef.current=false;listSearchRef.current="";listProgTermsRef.current=null;setPage("everything")}else if(prevPage)setPage(prevPage);window.history.pushState({},"","/")},[prevPage]);
   // Browser back button support
   useEffect(()=>{const onPop=()=>{const m=window.location.pathname.match(/^\/event\/(\d+)$/);if(m){const ev=EVENTS.find(e=>e.id===+m[1]);if(ev){setOpenEvent(ev);return}}setOpenEvent(null);if(prevPage)setPage(prevPage)};window.addEventListener("popstate",onPop);return()=>window.removeEventListener("popstate",onPop)},[prevPage]);
   const handleRollEvent=useCallback(()=>{const other=EVENTS.filter(e=>e.id!==openEvent?.id);const ev=other[Math.floor(Math.random()*other.length)];if(ev){setOpenEvent(ev);window.scrollTo(0,0);window.history.pushState({event:ev.id},"","/event/"+ev.id)}},[openEvent]);
@@ -1455,7 +1458,7 @@ export default function App(){
     <style>{globalBtnStyle}</style>
     {page!=="home"&&<Menu page={page} setPage={setPage} introRef={cardIntroRef}/>}
     {page==="home"&&<Home setPage={setPage} startBooting={startBooting}/>}
-    {page==="list"&&<ListPage events={EVENTS} onOpenEvent={handleOpenEvent} idxRef={listIdxRef} searchRef={listSearchRef} yearRef={listYearRef} modeRef={listModeRef} scrollRef={listScrollRef} progTermsRef={listProgTermsRef} evScrollRef={listEvScrollRef} evSecRef={listEvSecRef} cameFromEvRef={listCameFromEvRef}/>}
+    {(page==="list"||page==="everything")&&<ListPage events={EVENTS} onOpenEvent={handleOpenEvent} mode={page} setMode={setPage} idxRef={listIdxRef} searchRef={listSearchRef} yearRef={listYearRef} scrollRef={listScrollRef} progTermsRef={listProgTermsRef} evScrollRef={listEvScrollRef} evSecRef={listEvSecRef} cameFromEvRef={listCameFromEvRef}/>}
     {page==="cardindex"&&<CardIndexPage events={EVENTS} onOpenEvent={handleOpenEvent} scrollRef={cardScrollRef} introRef={cardIntroRef}/>}
     {page==="riddles"&&<RiddlesPage events={EVENTS} onOpenEvent={handleOpenEvent}/>}
     {page==="portals"&&<PortalsPage/>}

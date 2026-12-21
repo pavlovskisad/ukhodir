@@ -80,7 +80,7 @@ async function checkDOM() {
   });
 
   await measure('Everything', async () => {
-    await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find(b => b.textContent.trim().toLowerCase() === 'everything'); if (b) b.click(); });
+    await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === '/everything'); if (b) b.click(); });
   });
 
   await page.goto(`${BASE}/event/42`, { waitUntil: 'networkidle0', timeout: 30000 });

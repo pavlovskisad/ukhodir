@@ -20,8 +20,8 @@ There is no backend server. All event data (180 structured records with metadata
 
 - **Home** — Landing page with animated 3D model, project description, upcoming events (typewriter animation), umbrella project links (Kyiv Dispatch, Ukho Ensemble), and team credits.
 - **Card Index** — Visual grid of all 180 events as poster cards with cascading reveal animation and click-to-expand detail view.
+- **Everything** — Filterable index of all archive entities across 5 categories (names, performers, pieces, places, tags) with tap-to-search navigation into the list view. A top-level menu page (`/everything`), second after the card index.
 - **List** — Dual-mode data view. Mobile: full-screen swipeable cards with vertical touch/keyboard navigation. Desktop: virtualized table with 7 columns (ID, name, program, performers, place, tags, date) supporting search highlighting.
-- **Everything** — Filterable index of all archive entities across 5 categories (names, performers, pieces, places, tags) with tap-to-search navigation into the list view.
 - **Event Detail** — Full event page with poster, structured program listing, performer credits, venue, date, tags, and photo gallery with fullscreen viewer.
 - **Riddles** — Curated text fragments presented with dice-roll navigation and animated door entry to associated events.
 - **Portals** — Experimental Three.js canvas page (stage 2/3 development).
