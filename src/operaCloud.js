@@ -18,7 +18,8 @@ import { OPERA_CUTOUTS } from "./portalsOpera.js";
 //   shows their depth; from behind they are dark hollow shells. They are meant to look like the
 //   scan itself: smooth reliefs whose photos are smeared and blurred like a scan texture (so faces
 //   stay unrecognisable), with soft, ragged, slowly breathing edges. They condense out of nothing
-//   as they arrive and melt away from the edges as they fade. Every third figure is a ghost:
+//   as they arrive and break up digitally as they fade (rows glitch sideways, the image
+//   coarsens into bigger and bigger pixels and blocks drop out). Every third figure is a ghost:
 //   its depth map glowing as light (brighter where it comes toward you, dark at the edges)
 //   instead of its photo. The others arrive as ghosts, their photos filling in as they come
 //   out, and on fading the photos drain back into the glow before the figures shrink away.
@@ -238,8 +239,8 @@ function reliefView({ items, camera, root, front, getModel, rand }) {
     const shellMat = new THREE.MeshStandardMaterial({ ...common, color: 0x3a3a3a, side: THREE.BackSide });
     // uGhost 0..1 swaps the photo for its depth map glowing as light; uMelt 0..1 eats the figure
     // away from its edges inward (arriving and fading).
-    it.ghostU = { value: it.ghost ? 1 : 0 }; it.meltU = { value: 1 }; it.timeU = { value: 0 };
-    const u = { uGhost: it.ghostU, uMelt: it.meltU, uTime: it.timeU, uSeed: { value: it.q * 10 }, uAspect: { value: aspect } };
+    it.ghostU = { value: it.ghost ? 1 : 0 }; it.meltU = { value: 1 }; it.digU = { value: 0 }; it.timeU = { value: 0 }; it.clockU = { value: 0 };
+    const u = { uGhost: it.ghostU, uMelt: it.meltU, uDigital: it.digU, uTime: it.timeU, uClock: it.clockU, uSeed: { value: it.q * 10 }, uAspect: { value: aspect } };
     faceMat.onBeforeCompile = sh => scanShader(sh, u, true);
     shellMat.onBeforeCompile = sh => scanShader(sh, u, false);
     const g = new THREE.Group();
@@ -290,10 +291,10 @@ function reliefView({ items, camera, root, front, getModel, rand }) {
         // Figures arrive as ghosts and the photo fills in once they're mostly out; fading drains it back.
         const arrive = clamp((it.local - 0.3) / 0.7, 0, 1), fill = arrive * arrive * (3 - 2 * arrive);
         it.ghostU.value = it.ghost ? 1 : Math.max(1 - fill, clamp(it.fade * 2.2, 0, 1));
-        // Figures condense out of nothing as they arrive and melt away from the edges as they fade.
-        const fe = it.fade * it.fade * (3 - 2 * it.fade);
-        it.meltU.value = Math.max(0.75 * (1 - clamp(it.local * 1.5, 0, 1)) ** 2, 0.65 * fe);
-        it.timeU.value = t * 0.12 + rotAcc * 0.15;
+        // Figures condense out of nothing as they arrive and break up digitally as they fade.
+        it.meltU.value = 0.75 * (1 - clamp(it.local * 1.5, 0, 1)) ** 2;
+        it.digU.value = clamp(it.fade * 1.15, 0, 1);
+        it.timeU.value = t * 0.12 + rotAcc * 0.15; it.clockU.value = t;
         it.mats[0].opacity = it.opacity;
         it.mats[1].opacity = it.opacity * (1 - 0.6 * it.ghostU.value); // ghosts barely show a back
       }
@@ -335,14 +336,27 @@ function scanShader(sh, u, face) {
     .replace("#include <displacementmap_vertex>", "transformed.z += texture2D( displacementMap, vDisplacementMapUv ).x * displacementScale;")
     .replace("void main() {", "uniform float uAspect;\nvoid main() {");
   sh.fragmentShader = sh.fragmentShader
-    .replace("void main() {", `uniform float uGhost, uMelt, uTime, uSeed, uAspect;\n${NOISE}\nvoid main() {`)
+    .replace("void main() {", `uniform float uGhost, uMelt, uDigital, uTime, uClock, uSeed, uAspect;\n${NOISE}\nvoid main() {`)
     .replace("#include <map_fragment>", [
-      "vec2 np = vMapUv * vec2( uAspect, 1.0 ) * 5.0 + uSeed;",
+      // Digital break-up while fading: rows jump sideways in glitchy ticks, the image coarsens
+      // into ever bigger pixels, and whole blocks drop out.
+      "float dg = uDigital, tick = floor( uClock * 14.0 );",
+      "vec2 auv = vMapUv;",
+      "float row = floor( auv.y * 36.0 ), gl = step( 1.0 - dg * 0.55, hash2( vec2( row, tick ) ) ) * step( 0.001, dg );",
+      "auv.x += gl * ( hash2( vec2( row, tick + 7.0 ) ) - 0.5 ) * 0.3 * dg;",
+      "vec2 grid = vec2( uAspect, 1.0 ) * mix( 90.0, 9.0, sqrt( dg ) );",
+      "auv = mix( auv, ( floor( auv * grid ) + 0.5 ) / grid, step( 0.001, dg ) );",
+      "vec2 blk = floor( auv * vec2( uAspect, 1.0 ) * 14.0 );",
+      "float keep = step( dg * 1.25 - 0.1 + ( hash2( blk + tick * 0.37 ) - 0.5 ) * 0.08 * dg, hash2( blk + uSeed ) );",
+      "vec2 np = auv * vec2( uAspect, 1.0 ) * 5.0 + uSeed;",
       "vec2 warp = vec2( fbm( np + uTime ), fbm( np + 7.3 - uTime ) ) - 0.5;",
-      "vec2 wuv = vMapUv + warp * 0.075 + ( vec2( fbm( np * 0.4 - uTime ), fbm( np * 0.4 + 2.7 ) ) - 0.5 ) * 0.05;",
+      "vec2 wuv = auv + warp * 0.075 + ( vec2( fbm( np * 0.4 - uTime ), fbm( np * 0.4 + 2.7 ) ) - 0.5 ) * 0.05;",
       "float edge = texture2D( map, wuv, 2.5 ).a + ( fbm( np * 1.7 + 3.1 + uTime * 0.5 ) - 0.5 ) * 0.75 - uMelt;",
-      "diffuseColor.a *= smoothstep( 0.4, 0.6, edge );",
-      face ? "diffuseColor.rgb *= mix( texture2D( map, wuv, 2.6 ).rgb, texture2D( map, wuv, 3.8 ).rgb, 0.45 ) * ( 1.0 - uGhost );" : "",
+      "diffuseColor.a *= mix( smoothstep( 0.4, 0.6, edge ), step( 0.5, edge ), step( 0.001, dg ) ) * keep;",
+      face ? "vec3 col = mix( texture2D( map, wuv, 2.6 ).rgb, texture2D( map, wuv, 3.8 ).rgb, 0.45 );" : "",
+      // Glitching rows split their colour channels.
+      face ? "col.r = mix( col.r, texture2D( map, wuv + vec2( 0.04 * dg, 0.0 ), 2.6 ).r, gl ); col.b = mix( col.b, texture2D( map, wuv - vec2( 0.04 * dg, 0.0 ), 2.6 ).b, gl );" : "",
+      face ? "diffuseColor.rgb *= col * ( 1.0 - uGhost );" : "",
     ].join("\n\t"));
   if (face) sh.fragmentShader = sh.fragmentShader
     .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance *= texture2D( emissiveMap, wuv, 1.0 ).rgb * uGhost;");
