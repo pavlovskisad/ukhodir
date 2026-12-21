@@ -4,6 +4,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { USDLoader } from "three/addons/loaders/USDLoader.js";
 import { EVENTS, SLIDES, MEDIA, PERFORMERS } from './data.js';
 import { PROGRAMS } from './programs.js';
+import { createOperaCloud } from './operaCloud.js';
 
 const FONT="'Satoshi',sans-serif";const MONO="'Commit Mono',monospace";const ARCH="'Archaism','Satoshi',sans-serif";
 const GREEN="#4af626";const BLUE="#0000ff";const HEADER_H=80;const BAR_H=48;
@@ -1135,7 +1136,7 @@ function CardIndexPage({onOpenEvent,events,scrollRef,introRef}){
 }
 
 function PortalsPage(){
-  const mountRef=useRef(null);
+  const mountRef=useRef(null);const rootRef=useRef(null);const backRef=useRef(null);const frontRef=useRef(null);
   const[loaded,setLoaded]=useState(false);
   const[distorting,setDistorting]=useState(false);
   useEffect(()=>{if(!loaded)return;setDistorting(true);const t=setTimeout(()=>setDistorting(false),1150);return()=>clearTimeout(t)},[loaded]);
@@ -1157,6 +1158,8 @@ function PortalsPage(){
     controls.enableZoom=true;controls.enablePan=false;
     controls.autoRotate=true;controls.autoRotateSpeed=2;
     controls.touches={ONE:THREE.TOUCH.ROTATE,TWO:THREE.TOUCH.DOLLY};
+    let model=null;
+    const cloud=createOperaCloud({camera,controls,canvas:renderer.domElement,root:rootRef.current,back:backRef.current,front:frontRef.current,getModel:()=>model});
     const loader=new USDLoader();
     loader.load("/kopalyny.usdz",(group)=>{
       const box=new THREE.Box3().setFromObject(group);
@@ -1165,17 +1168,20 @@ function PortalsPage(){
       const maxDim=Math.max(size.x,size.y,size.z);
       group.position.sub(center);
       if(maxDim>0)group.scale.multiplyScalar(1.5/maxDim);
-      scene.add(group);
+      scene.add(group);model=group;
       setLoaded(true);
     },undefined,(err)=>console.error("USDZ load error:",err));
-    let raf;
-    const animate=()=>{raf=requestAnimationFrame(animate);controls.update();renderer.render(scene,camera)};
+    let raf;let last=performance.now();
+    const animate=()=>{raf=requestAnimationFrame(animate);const now=performance.now();const dt=Math.min(0.1,(now-last)/1000);last=now;controls.update();renderer.render(scene,camera);cloud.update(now/1000,dt)};
     animate();
     const onResize=()=>{const ww=el.clientWidth,hh=el.clientHeight;camera.aspect=ww/hh;camera.updateProjectionMatrix();renderer.setSize(ww,hh)};
     window.addEventListener("resize",onResize);
-    return()=>{window.removeEventListener("resize",onResize);cancelAnimationFrame(raf);renderer.dispose();controls.dispose();if(el.contains(renderer.domElement))el.removeChild(renderer.domElement)};
+    return()=>{window.removeEventListener("resize",onResize);cancelAnimationFrame(raf);cloud.dispose();renderer.dispose();controls.dispose();if(el.contains(renderer.domElement))el.removeChild(renderer.domElement)};
   },[]);
-  return(<div style={{minHeight:"100vh",background:"#000",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",paddingTop:HEADER_H-20}}>
+  // The page is its own stacking context so the floating figures stay under the menu.
+  return(<div ref={rootRef} style={{position:"relative",zIndex:0,minHeight:"100vh",background:"#000",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",paddingTop:HEADER_H-20,userSelect:"none",WebkitUserSelect:"none",WebkitTouchCallout:"none"}}>
+    <div ref={backRef} style={{position:"absolute",inset:0,zIndex:0,overflow:"hidden",pointerEvents:"none"}}/>
+    <div ref={frontRef} style={{position:"absolute",inset:0,zIndex:2,overflow:"hidden",pointerEvents:"none"}}/>
     <style>{`@keyframes portalOpen{0%{opacity:0;-webkit-mask-image:radial-gradient(ellipse 1% 1% at 50% 50%,#000 50%,transparent 100%);mask-image:radial-gradient(ellipse 1% 1% at 50% 50%,#000 50%,transparent 100%);filter:blur(14px) brightness(1.3) contrast(0.9)}8%{opacity:1;-webkit-mask-image:radial-gradient(ellipse 44% 1.5% at 50% 50%,#000 50%,transparent 100%);mask-image:radial-gradient(ellipse 44% 1.5% at 50% 50%,#000 50%,transparent 100%);filter:blur(11px) brightness(1.5) contrast(1.35) hue-rotate(55deg)}15%{opacity:0.55;-webkit-mask-image:radial-gradient(ellipse 66% 2.5% at 50% 50%,#000 50%,transparent 100%);mask-image:radial-gradient(ellipse 66% 2.5% at 50% 50%,#000 50%,transparent 100%);filter:blur(10px) contrast(1.2) hue-rotate(-35deg)}22%{opacity:1;-webkit-mask-image:radial-gradient(ellipse 90% 5% at 50% 50%,#000 50%,transparent 100%);mask-image:radial-gradient(ellipse 90% 5% at 50% 50%,#000 50%,transparent 100%);filter:blur(9px) brightness(1.25) contrast(1.25) hue-rotate(20deg)}30%{opacity:0.7;-webkit-mask-image:radial-gradient(ellipse 108% 12% at 50% 50%,#000 50%,transparent 100%);mask-image:radial-gradient(ellipse 108% 12% at 50% 50%,#000 50%,transparent 100%);filter:blur(7px) hue-rotate(-15deg) contrast(1.15)}38%{opacity:1;-webkit-mask-image:radial-gradient(ellipse 120% 26% at 50% 50%,#000 50%,transparent 100%);mask-image:radial-gradient(ellipse 120% 26% at 50% 50%,#000 50%,transparent 100%);filter:blur(6px) hue-rotate(25deg) contrast(1.2)}47%{opacity:0.85;-webkit-mask-image:radial-gradient(ellipse 132% 44% at 50% 50%,#000 52%,transparent 100%);mask-image:radial-gradient(ellipse 132% 44% at 50% 50%,#000 52%,transparent 100%);filter:blur(5px) hue-rotate(-10deg)}56%{opacity:1;-webkit-mask-image:radial-gradient(ellipse 144% 68% at 50% 50%,#000 55%,transparent 100%);mask-image:radial-gradient(ellipse 144% 68% at 50% 50%,#000 55%,transparent 100%);filter:blur(4px) contrast(1.12) hue-rotate(15deg)}66%{opacity:0.9;-webkit-mask-image:radial-gradient(ellipse 154% 92% at 50% 50%,#000 58%,transparent 100%);mask-image:radial-gradient(ellipse 154% 92% at 50% 50%,#000 58%,transparent 100%);filter:blur(3px) hue-rotate(-8deg)}76%{opacity:1;-webkit-mask-image:radial-gradient(ellipse 166% 120% at 50% 50%,#000 62%,transparent 100%);mask-image:radial-gradient(ellipse 166% 120% at 50% 50%,#000 62%,transparent 100%);filter:blur(2px) contrast(1.06)}86%{opacity:0.96;-webkit-mask-image:radial-gradient(ellipse 184% 150% at 50% 50%,#000 68%,transparent 100%);mask-image:radial-gradient(ellipse 184% 150% at 50% 50%,#000 68%,transparent 100%);filter:blur(1.5px) hue-rotate(4deg)}94%{opacity:1;-webkit-mask-image:radial-gradient(ellipse 220% 200% at 50% 50%,#000 78%,transparent 100%);mask-image:radial-gradient(ellipse 220% 200% at 50% 50%,#000 78%,transparent 100%);filter:blur(0.8px)}100%{opacity:1;-webkit-mask-image:radial-gradient(ellipse 300% 300% at 50% 50%,#000 99%,#000 100%);mask-image:radial-gradient(ellipse 300% 300% at 50% 50%,#000 99%,#000 100%);filter:blur(0) brightness(1) contrast(1) hue-rotate(0deg)}}@keyframes captionRise{0%{opacity:0;transform:translateY(8px)}100%{opacity:1;transform:translateY(0)}}`}</style>
     <svg width="0" height="0" aria-hidden="true" style={{position:"absolute"}}>
       <defs>
@@ -1190,7 +1196,7 @@ function PortalsPage(){
         </filter>
       </defs>
     </svg>
-    <div style={{position:"relative",width:"min(80vw,500px)",height:"min(80vw,500px)",filter:distorting?"url(#portalDistort)":undefined}}>
+    <div style={{position:"relative",zIndex:1,width:"min(80vw,500px)",height:"min(80vw,500px)",filter:distorting?"url(#portalDistort)":undefined}}>
       <div ref={mountRef} style={{width:"100%",height:"100%",position:"relative",opacity:loaded?undefined:0,animation:loaded?"portalOpen 1s steps(16,end) both":undefined}}/>
     </div>
     {loaded&&<div style={{fontFamily:ARCH,fontSize:48,color:"rgba(255,255,255,0.15)",letterSpacing:"-1px",marginTop:-20,position:"relative",overflow:"hidden",animation:"captionRise 0.5s cubic-bezier(0.22,1,0.36,1) 700ms both"}}>under construction<style>{`@keyframes csBlink{0%,90%,100%{opacity:0.5}95%{opacity:0}}`}</style><div style={{position:"absolute",inset:0,background:"rgba(255,60,60,0.6)",animation:"csBlink 4s ease infinite",pointerEvents:"none"}}/></div>}
