@@ -12,6 +12,9 @@ import { OPERA_CUTOUTS } from "./portalsOpera.js";
 // back reverses it) reshuffles the figures around their orbits at different speeds and
 // directions and zooms some in while others zoom out; tilting up or down shifts the zoom too.
 //
+// The web between figures has three looks, picked with `web`: "holo" (default, hair-thin lines
+// with a shimmering rainbow running along them), "thin" (faint white) or "none".
+//
 // Closing is a slow fade: each figure dims and shrinks where it is, at its own pace, like a
 // memory going, rather than flying back in. Opening again mid-fade brings them back.
 
@@ -20,13 +23,15 @@ const PX_H = 240; // CSS height every figure is laid out at; per-frame size is a
 const OPEN_S = 0.9; // seconds for the whole cloud to fly out
 const FADE_S = 2.6; // seconds for the whole cloud to fade away
 const RETURN_S = 0.5; // seconds to bring a fading cloud back
-const HOLD_MS = 350;
+const TAP_MS = 350; // a press shorter than this, without moving, is a tap
+const HOLO = ["#00fff0", "#7a5cff", "#ff4fd8", "#ffe14f", "#00fff0"];
+let uid = 0;
 const TAP_SLOP = 8;
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const easeOutBack = x => { const c = 1.5; const y = x - 1; return 1 + (c + 1) * y * y * y + c * y * y; };
 
-export function createOperaCloud({ camera, controls, canvas, root, back, front, getModel, onShownChange }) {
+export function createOperaCloud({ camera, controls, canvas, root, back, front, getModel, onShownChange, web = "holo" }) {
   let seed = 11;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const portrait = root.clientHeight > root.clientWidth;
@@ -37,7 +42,9 @@ export function createOperaCloud({ camera, controls, canvas, root, back, front, 
 
   // Web lines sit with the back layer, so the model covers them.
   const svg = document.createElementNS(SVG_NS, "svg");
-  Object.assign(svg.style, { position: "absolute", inset: "0", width: "100%", height: "100%", overflow: "visible", pointerEvents: "none", opacity: "0" });
+  Object.assign(svg.style, { position: "absolute", inset: "0", width: "100%", height: "100%", overflow: "visible", pointerEvents: "none", opacity: "0", mixBlendMode: web === "holo" ? "screen" : "normal" });
+  const defs = document.createElementNS(SVG_NS, "defs"); svg.appendChild(defs);
+  const idBase = `ukho-holo-${++uid}-`;
   back.appendChild(svg);
 
   const items = OPERA_CUTOUTS.map((c, i) => {
@@ -68,12 +75,22 @@ export function createOperaCloud({ camera, controls, canvas, root, back, front, 
       .forEach(([j]) => pairs.add(i < j ? `${i}-${j}` : `${j}-${i}`));
     if (i % 3 === 0) pairs.add(`${i}-c`);
   });
-  const links = [...pairs].map(p => {
+  const links = web === "none" ? [] : [...pairs].map((p, k) => {
     const [a, b] = p.split("-");
     const el = document.createElementNS(SVG_NS, "line");
-    el.setAttribute("stroke", "rgba(255,255,255,0.16)"); el.setAttribute("stroke-width", "0.75");
+    let grad = null;
+    if (web === "holo") {
+      // A repeating rainbow in page coordinates, slid along the line each frame.
+      grad = document.createElementNS(SVG_NS, "linearGradient");
+      grad.id = idBase + k; grad.setAttribute("gradientUnits", "userSpaceOnUse"); grad.setAttribute("spreadMethod", "repeat");
+      HOLO.forEach((c, i) => { const st = document.createElementNS(SVG_NS, "stop"); st.setAttribute("offset", String(i / (HOLO.length - 1))); st.setAttribute("stop-color", c); grad.appendChild(st); });
+      defs.appendChild(grad);
+      el.setAttribute("stroke", `url(#${grad.id})`); el.setAttribute("stroke-width", "0.6"); el.setAttribute("stroke-linecap", "round");
+    } else {
+      el.setAttribute("stroke", "rgba(255,255,255,0.12)"); el.setAttribute("stroke-width", "0.4");
+    }
     svg.appendChild(el);
-    return { a: +a, b: b === "c" ? -1 : +b, el };
+    return { a: +a, b: b === "c" ? -1 : +b, el, grad, k };
   });
 
   let shown = false, target = 0, openT = 0, fadeT = 0, rotAcc = 0, prevAz = controls.getAzimuthalAngle();
@@ -136,14 +153,23 @@ export function createOperaCloud({ camera, controls, canvas, root, back, front, 
     svg.style.opacity = String(clamp(openT * 1.4 - 0.2, 0, 1) * (1 - clamp(fadeT * 2, 0, 1)));
     for (const l of links) {
       const a = items[l.a], b = l.b < 0 ? null : items[l.b];
+      const bx = b ? b.sx : cx, by = b ? b.sy : cy;
       l.el.setAttribute("x1", a.sx.toFixed(1)); l.el.setAttribute("y1", a.sy.toFixed(1));
-      l.el.setAttribute("x2", (b ? b.sx : cx).toFixed(1)); l.el.setAttribute("y2", (b ? b.sy : cy).toFixed(1));
+      l.el.setAttribute("x2", bx.toFixed(1)); l.el.setAttribute("y2", by.toFixed(1));
       l.el.style.visibility = a.on && (!b || b.on) ? "visible" : "hidden";
+      if (l.grad) {
+        const ph = (t * 0.35 + l.k * 0.13) % 1, dx = bx - a.sx, dy = by - a.sy;
+        const gx = a.sx + dx * ph, gy = a.sy + dy * ph;
+        l.grad.setAttribute("x1", gx.toFixed(1)); l.grad.setAttribute("y1", gy.toFixed(1));
+        l.grad.setAttribute("x2", (gx + dx * 0.6 + 0.01).toFixed(1)); l.grad.setAttribute("y2", (gy + dy * 0.6).toFixed(1));
+        l.el.style.opacity = (0.55 + 0.35 * Math.sin(t * 2.1 + l.k * 1.7)).toFixed(2); // shimmer
+      }
     }
   }
 
-  // Tap the model to open or close the cloud; a tap beside the model closes it. Holding the
-  // model shows the cloud only while held: letting go fades it away.
+  // Pressing the model brings the figures out at once, and so does starting to turn it. If that
+  // press was a quick tap they stay out; if it was held or turned the model, letting go fades
+  // them away. While they are out on their own, a tap (on the model or beside it) fades them.
   const ray = new THREE.Raycaster(), p2 = new THREE.Vector2(), sphere = new THREE.Sphere(new THREE.Vector3(), 0.7);
   const onModel = (x, y) => {
     const r = canvas.getBoundingClientRect();
@@ -152,22 +178,25 @@ export function createOperaCloud({ camera, controls, canvas, root, back, front, 
     const m = getModel();
     return !!m && (ray.ray.intersectsSphere(sphere) || ray.intersectObject(m, true).length > 0);
   };
-  let down = null, holdTimer = 0;
+  let down = null;
   const onDown = e => {
-    clearTimeout(holdTimer);
-    down = { x: e.clientX, y: e.clientY, t: performance.now(), model: onModel(e.clientX, e.clientY), moved: false, held: false };
-    if (down.model && target === 0) { const d = down; holdTimer = setTimeout(() => { if (!d.moved) { d.held = true; target = 1; } }, HOLD_MS); }
+    if (!getModel()) return;
+    down = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false, opened: false };
+    if (target === 0 && onModel(e.clientX, e.clientY)) { target = 1; down.opened = true; }
   };
-  const onMove = e => { if (down && !down.moved && Math.hypot(e.clientX - down.x, e.clientY - down.y) > TAP_SLOP) { down.moved = true; clearTimeout(holdTimer); } };
+  const onMove = e => {
+    if (!down || down.moved || Math.hypot(e.clientX - down.x, e.clientY - down.y) <= TAP_SLOP) return;
+    down.moved = true;
+    if (target === 0) { target = 1; down.opened = true; }
+  };
   const onUp = () => {
-    clearTimeout(holdTimer);
     const d = down; down = null;
     if (!d) return;
-    if (d.held) { target = 0; return; } // let go after holding (dragging meanwhile is fine)
-    if (d.moved || performance.now() - d.t > HOLD_MS) return; // a long press is not a tap
-    target = d.model ? 1 - target : 0;
+    const tap = !d.moved && performance.now() - d.t < TAP_MS;
+    if (d.opened) { if (!tap) target = 0; return; }
+    if (tap) target = 0;
   };
-  const onCancel = () => { clearTimeout(holdTimer); if (down?.held) target = 0; down = null; };
+  const onCancel = () => { if (down?.opened) target = 0; down = null; };
   canvas.addEventListener("pointerdown", onDown);
   canvas.addEventListener("pointermove", onMove);
   canvas.addEventListener("pointerup", onUp);
@@ -176,7 +205,6 @@ export function createOperaCloud({ camera, controls, canvas, root, back, front, 
   return {
     update,
     dispose() {
-      clearTimeout(holdTimer);
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerup", onUp);
