@@ -178,7 +178,7 @@ function Menu({page,setPage,introRef}){
   return (<div id="ukho-menu" style={{...panelStyle,top:0,background:"rgba(255,255,255,0.72)",backdropFilter:"blur(40px) saturate(120%)",WebkitBackdropFilter:"blur(40px) saturate(120%)",animation:`menuSlideDown 0.4s cubic-bezier(0.34,1.56,0.64,1) ${delay}ms both`}}>
     <style>{`@keyframes menuSlideDown{0%{transform:translateY(-110%)}100%{transform:translateY(0)}}`}</style>
     <div onClick={scrollPageToTop} style={{position:"absolute",top:0,left:0,right:0,height:12,cursor:"pointer",zIndex:10}}/>
-    <div style={{padding:"2px 14px 0"}}><TapButton style={{...bs,fontSize:isMob?"clamp(40px,10vw,54px)":"clamp(52px,5.1vw,70px)",fontWeight:400}} onClick={()=>setPage("home")}>/dir</TapButton></div>
+    <div style={{padding:"2px 14px 0"}}><TapButton style={bs} onClick={()=>setPage("home")}>/dir</TapButton></div>
     <div className="ukho-menu-pages" style={{display:"flex",justifyContent:"space-between",padding:"0 14px 2px"}}>{pages.map(p=><TapButton key={p} style={{...bs,fontWeight:page===p?600:400,color:page===p?"rgba(0,0,0,0.08)":BLUE}} onClick={()=>setPage(p)}>/{p}</TapButton>)}</div>
   </div>);
 }
