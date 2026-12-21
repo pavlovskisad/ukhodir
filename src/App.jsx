@@ -760,8 +760,8 @@ function EventDetail({ev,onBack}){
   </div>
   {ev.poster&&<div style={{padding:"0 clamp(16px,4vw,40px)",paddingBottom:40}}><PosterSlideIn src={ev.poster} credit={ev.pc} alt={ev.n}/></div>}
   </div>{/* close maxWidth:860 container */}
-  {(()=>{const slide=MEDIA.find(s=>s.id===ev.id);const imgs=slide?.imgs||[];if(!imgs.length)return ev.poster?null:<div style={{height:80}}/>;return(
-    <div style={{maxWidth:860,margin:"0 auto",padding:"0 clamp(16px,4vw,40px)",paddingBottom:120}}>
+  {(()=>{const slide=MEDIA.find(s=>s.id===ev.id);const imgs=slide?.imgs||[];if(!imgs.length)return null;return(
+    <div style={{maxWidth:860,margin:"0 auto",padding:"0 clamp(16px,4vw,40px)",paddingBottom:40}}>
       <div style={{position:"relative",marginBottom:24}}>
         <div style={{fontFamily:MONO,fontSize:9,fontWeight:400,color:"rgba(0,0,0,0.18)",letterSpacing:1.5,textTransform:"uppercase",marginBottom:3}}>media</div>
       </div>
@@ -769,6 +769,8 @@ function EventDetail({ev,onBack}){
       {slide?.phc&&<div style={{fontFamily:FONT,fontSize:"clamp(11px,2vw,13px)",color:"rgba(0,0,0,0.4)",marginTop:8}}>photos by {slide.phc}</div>}
     </div>);
   })()}
+  {/* Footer note; bottom padding keeps it clear of the fixed back button */}
+  <div style={{maxWidth:860,margin:"0 auto",padding:"0 clamp(16px,4vw,40px)",paddingBottom:"clamp(110px,22vw,140px)",fontFamily:MONO,fontSize:"clamp(11px,2vw,13px)",color:"rgba(0,0,0,0.3)",letterSpacing:0}}>more to come</div>
   {viewerIdx!==null&&(()=>{const imgs=(MEDIA.find(s=>s.id===ev.id)?.imgs)||[];return <PhotoViewer imgs={imgs} startIdx={viewerIdx} onClose={()=>setViewerIdx(null)}/>;})()}
   {showHint&&<>
     <style>{`@keyframes hintBob{0%,100%{transform:translateY(0)}50%{transform:translateY(5px)}}`}</style>
