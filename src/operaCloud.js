@@ -212,8 +212,10 @@ function flatView({ items, back, front }) {
 }
 
 function reliefView({ items, camera, root, front, getModel, clean, ghosts }) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  // A full-page layer, so it's kept cheap: no antialiasing (the cut-out edges are soft anyway) and
+  // a capped pixel ratio, since soft photos gain little from full retina resolution.
+  const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: "high-performance" });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
   renderer.setClearColor(0x000000, 0);
   const el = renderer.domElement;
   Object.assign(el.style, { position: "absolute", inset: "0", width: "100%", height: "100%", pointerEvents: "none" });
@@ -229,28 +231,27 @@ function reliefView({ items, camera, root, front, getModel, clean, ghosts }) {
   const disposables = [];
   for (const it of items) {
     const aspect = it.w / it.h;
-    const segY = 40, segX = Math.max(8, Math.round(segY * aspect));
+    const segY = 20, segX = Math.max(6, Math.round(segY * aspect));
     const geo = new THREE.PlaneGeometry(aspect, 1, segX, segY);
     let pending = 2;
     const ready = () => { if (--pending === 0) it.ready = true; };
     const map = loader.load(it.src, ready); map.colorSpace = THREE.SRGBColorSpace;
     const dmap = loader.load(it.src.replace("/opera/", "/opera/depth/").replace(".webp", ".png"), ready);
-    const common = { map, displacementMap: dmap, displacementScale: clean ? 0.22 : 0.3, alphaTest: 0.02, transparent: true, metalness: 0, roughness: 1 };
+    const common = { map, displacementMap: dmap, displacementScale: clean ? 0.22 : 0.3, alphaTest: 0.02, transparent: true };
     // The depth map doubles as an emissive map for the glowing ghost look (scaled by uGhost below).
-    const faceMat = new THREE.MeshStandardMaterial({ ...common, emissive: 0xffffff, emissiveMap: dmap, side: THREE.FrontSide });
-    const shellMat = new THREE.MeshStandardMaterial({ ...common, color: 0x3a3a3a, side: THREE.BackSide });
+    // One double-sided mesh: the photo on the front, a dark hollow shell on the back (see scanShader).
+    const faceMat = new THREE.MeshLambertMaterial({ ...common, emissive: 0xffffff, emissiveMap: dmap, side: THREE.DoubleSide });
     // uGhost 0..1 swaps the photo for its depth map glowing as light; uMelt 0..1 eats the figure
     // away from its edges inward (arriving and fading).
     it.ghostU = { value: it.ghost ? 1 : 0 }; it.meltU = { value: 1 }; it.digU = { value: 0 }; it.timeU = { value: 0 }; it.clockU = { value: 0 };
     const u = { uGhost: it.ghostU, uMelt: it.meltU, uDigital: it.digU, uTime: it.timeU, uClock: it.clockU, uSeed: { value: it.q * 10 }, uAspect: { value: aspect } };
-    faceMat.onBeforeCompile = sh => scanShader(sh, u, true, clean);
-    shellMat.onBeforeCompile = sh => scanShader(sh, u, false, clean);
+    faceMat.onBeforeCompile = sh => scanShader(sh, u, clean);
     const g = new THREE.Group();
-    g.add(new THREE.Mesh(geo, faceMat), new THREE.Mesh(geo, shellMat));
+    g.add(new THREE.Mesh(geo, faceMat));
     g.rotation.order = "YXZ"; g.visible = false;
     scene.add(g);
-    it.mesh = g; it.mats = [faceMat, shellMat]; it.yaw = null;
-    disposables.push(geo, map, dmap, faceMat, shellMat);
+    it.mesh = g; it.mat = faceMat; it.yaw = null;
+    disposables.push(geo, map, dmap, faceMat);
   }
 
   // Depth-only copy of the model: figures behind it are hidden, so the model canvas shows through.
@@ -297,8 +298,7 @@ function reliefView({ items, camera, root, front, getModel, clean, ghosts }) {
         it.meltU.value = 0.75 * (1 - clamp(it.local * 1.5, 0, 1)) ** 2;
         it.digU.value = clamp(it.fade * 1.15, 0, 1);
         it.timeU.value = t * 0.12 + rotAcc * 0.15; it.clockU.value = t;
-        it.mats[0].opacity = it.opacity;
-        it.mats[1].opacity = it.opacity * (1 - 0.6 * it.ghostU.value); // ghosts barely show a back
+        it.mat.opacity = it.opacity;
       }
       renderer.render(scene, cam); drawn = true;
     },
@@ -325,12 +325,9 @@ float vnoise( vec2 p ) {
 }
 float fbm( vec2 p ) { return vnoise( p ) * 0.55 + vnoise( p * 2.3 ) * 0.3 + vnoise( p * 5.1 ) * 0.15; }
 `;
-function scanShader(sh, u, face, clean) {
+function scanShader(sh, u, clean) {
   // The clean look keeps the photo as it is: no smear, no blur, a crisp cut-out edge that only
   // goes ragged while the figure is arriving or breaking up.
-  const smear = clean ? "0.0" : "1.0", blur = clean ? 0.0 : 1.0;
-  const rag = clean ? "clamp( ( uMelt + dg ) * 3.0, 0.0, 1.0 )" : "1.0";
-  const b = x => (x * blur).toFixed(2);
   Object.assign(sh.uniforms, u);
   sh.vertexShader = sh.vertexShader
     // Smooth normals from the depth map's slope, and displacement straight out of the plane.
@@ -346,25 +343,32 @@ function scanShader(sh, u, face, clean) {
     .replace("void main() {", `uniform float uGhost, uMelt, uDigital, uTime, uClock, uSeed, uAspect;\n${NOISE}\nvoid main() {`)
     .replace("#include <map_fragment>", [
       // Digital break-up while fading: rows jump sideways in glitchy ticks, the image coarsens
-      // into ever bigger pixels, and whole blocks drop out.
-      "float dg = uDigital, tick = floor( uClock * 14.0 );",
+      // into ever bigger pixels, and whole blocks drop out. Skipped while the figure is whole.
+      "float dg = uDigital, gl = 0.0, keep = 1.0;",
       "vec2 auv = vMapUv;",
-      "float row = floor( auv.y * 36.0 ), gl = step( 1.0 - dg * 0.55, hash2( vec2( row, tick ) ) ) * step( 0.001, dg );",
-      "auv.x += gl * ( hash2( vec2( row, tick + 7.0 ) ) - 0.5 ) * 0.3 * dg;",
-      "vec2 grid = vec2( uAspect, 1.0 ) * mix( 90.0, 9.0, sqrt( dg ) );",
-      "auv = mix( auv, ( floor( auv * grid ) + 0.5 ) / grid, step( 0.001, dg ) );",
-      "vec2 blk = floor( auv * vec2( uAspect, 1.0 ) * 14.0 );",
-      "float keep = step( dg * 1.25 - 0.1 + ( hash2( blk + tick * 0.37 ) - 0.5 ) * 0.08 * dg, hash2( blk + uSeed ) );",
+      "if ( dg > 0.001 ) {",
+      "  float tick = floor( uClock * 14.0 ), row = floor( auv.y * 36.0 );",
+      "  gl = step( 1.0 - dg * 0.55, hash2( vec2( row, tick ) ) );",
+      "  auv.x += gl * ( hash2( vec2( row, tick + 7.0 ) ) - 0.5 ) * 0.3 * dg;",
+      "  vec2 grid = vec2( uAspect, 1.0 ) * mix( 90.0, 9.0, sqrt( dg ) );",
+      "  auv = ( floor( auv * grid ) + 0.5 ) / grid;",
+      "  vec2 blk = floor( auv * vec2( uAspect, 1.0 ) * 14.0 );",
+      "  keep = step( dg * 1.25 - 0.1 + ( hash2( blk + tick * 0.37 ) - 0.5 ) * 0.08 * dg, hash2( blk + uSeed ) );",
+      "}",
       "vec2 np = auv * vec2( uAspect, 1.0 ) * 5.0 + uSeed;",
-      "vec2 warp = vec2( fbm( np + uTime ), fbm( np + 7.3 - uTime ) ) - 0.5;",
-      `vec2 wuv = auv + ( warp * 0.075 + ( vec2( fbm( np * 0.4 - uTime ), fbm( np * 0.4 + 2.7 ) ) - 0.5 ) * 0.05 ) * ${smear};`,
-      `float edge = texture2D( map, wuv, ${clean ? "0.5" : "2.5"} ).a + ( fbm( np * 1.7 + 3.1 + uTime * 0.5 ) - 0.5 ) * 0.75 * ${rag} - uMelt;`,
-      `diffuseColor.a *= mix( smoothstep( ${clean ? "0.47, 0.53" : "0.4, 0.6"}, edge ), step( 0.5, edge ), step( 0.001, dg ) ) * keep;`,
-      face ? `vec3 col = mix( texture2D( map, wuv, ${b(2.6)} ).rgb, texture2D( map, wuv, ${b(3.8)} ).rgb, ${clean ? "0.0" : "0.45"} );` : "",
+      "vec2 wuv = auv;",
+      clean ? "" : "wuv += ( vec2( fbm( np + uTime ), fbm( np + 7.3 - uTime ) ) - 0.5 ) * 0.075 + ( vec2( fbm( np * 0.4 - uTime ), fbm( np * 0.4 + 2.7 ) ) - 0.5 ) * 0.05;",
+      `vec4 tex = texture2D( map, wuv, ${clean ? "0.0" : "2.6"} );`,
+      // The ragged edge: always on in the scan look, only while arriving or breaking up when clean.
+      `float rag = ${clean ? "clamp( ( uMelt + dg ) * 3.0, 0.0, 1.0 )" : "1.0"}, edge = tex.a - uMelt;`,
+      "if ( rag > 0.001 ) edge += ( fbm( np * 1.7 + 3.1 + uTime * 0.5 ) - 0.5 ) * 0.75 * rag;",
+      `diffuseColor.a *= ( dg > 0.001 ? step( 0.5, edge ) : smoothstep( ${clean ? "0.47, 0.53" : "0.4, 0.6"}, edge ) ) * keep;`,
+      `vec3 col = ${clean ? "tex.rgb" : "mix( tex.rgb, texture2D( map, wuv, 3.8 ).rgb, 0.45 )"};`,
       // Glitching rows split their colour channels.
-      face ? `col.r = mix( col.r, texture2D( map, wuv + vec2( 0.04 * dg, 0.0 ), ${b(2.6)} ).r, gl ); col.b = mix( col.b, texture2D( map, wuv - vec2( 0.04 * dg, 0.0 ), ${b(2.6)} ).b, gl );` : "",
-      face ? "diffuseColor.rgb *= col * ( 1.0 - uGhost );" : "",
+      `if ( gl > 0.5 ) { col.r = texture2D( map, wuv + vec2( 0.04 * dg, 0.0 ), ${clean ? "0.0" : "2.6"} ).r; col.b = texture2D( map, wuv - vec2( 0.04 * dg, 0.0 ), ${clean ? "0.0" : "2.6"} ).b; }`,
+      // The back of a figure is a dark hollow shell (a little paler for ghosts).
+      "diffuseColor.rgb *= gl_FrontFacing ? col * ( 1.0 - uGhost ) : vec3( 0.23 + 0.2 * uGhost );",
     ].join("\n\t"));
-  if (face) sh.fragmentShader = sh.fragmentShader
-    .replace("#include <emissivemap_fragment>", `totalEmissiveRadiance *= texture2D( emissiveMap, wuv, ${b(1.0)} ).rgb * uGhost;`);
+  sh.fragmentShader = sh.fragmentShader
+    .replace("#include <emissivemap_fragment>", `totalEmissiveRadiance = uGhost > 0.001 && gl_FrontFacing ? totalEmissiveRadiance * texture2D( emissiveMap, wuv, ${clean ? "0.0" : "1.0"} ).rgb * uGhost : vec3( 0.0 );`);
 }
